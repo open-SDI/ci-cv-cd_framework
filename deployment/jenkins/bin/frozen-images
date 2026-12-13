@@ -1,0 +1,189 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+repository_root=$(CDPATH= cd -- "$root/../.." && pwd)
+project_name=${COMPOSE_PROJECT_NAME:-sdi-jenkins}
+crane_image=gcr.io/go-containerregistry/crane:v0.22.1@sha256:1f968817b95790bed063f71175aa6b8ff879fa17064020415f3e18bb6e6a36e1
+registry_image=docker.io/library/registry:3.1.2@sha256:ddf754342cfc8acc51a56d5d0ab6af06826461864460636d8bd5c546dab2a7b8
+archive_address=localhost:5000
+pipeline_address=registry:5000
+
+fail() {
+    printf 'frozen-images: %s\n' "$1" >&2
+    exit 2
+}
+
+usage() {
+    printf '%s\n' \
+        'usage: frozen-images [--project-name NAME] export --result PATH --archive DIR' \
+        '       frozen-images [--project-name NAME] seed --result PATH --archive DIR [--target HOST:PORT]'
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --project-name)
+            [ "$#" -ge 2 ] || fail '--project-name requires a value'
+            project_name=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
+
+case "$project_name" in
+    ''|[-_]*|*[!a-z0-9_-]*)
+        fail 'project name must start with a lowercase letter or digit and contain only lowercase letters, digits, underscores, and hyphens'
+        ;;
+esac
+
+[ "$#" -ge 1 ] || {
+    usage >&2
+    exit 2
+}
+action=$1
+shift
+case "$action" in
+    export|seed) ;;
+    *) fail "unknown action $action" ;;
+esac
+
+result=
+archive=
+target=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --result|--archive|--target)
+            [ "$#" -ge 2 ] || fail "$1 requires a value"
+            case "$1" in
+                --result) result=$2 ;;
+                --archive) archive=$2 ;;
+                --target)
+                    [ "$action" = seed ] || fail '--target applies only to seed'
+                    target=$2
+                    ;;
+            esac
+            shift 2
+            ;;
+        *) fail "$action does not accept $1" ;;
+    esac
+done
+[ -n "$result" ] || fail "$action requires --result PATH"
+[ -n "$archive" ] || fail "$action requires --archive DIR"
+if [ -n "$target" ]; then
+    case "$target" in
+        *[!A-Za-z0-9.:-]*|:*|*:|*:*:*|*:*[!0-9]*) target_form= ;;
+        *:*) target_form=true ;;
+        *) target_form= ;;
+    esac
+    [ -n "$target_form" ] || fail '--target must be HOST:PORT, for example 192.168.77.2:5000'
+    target_host=${target%:*}
+    target_port=${target##*:}
+    case "$(printf '%s' "$target_host" | tr '[:upper:]' '[:lower:]')" in
+        -*) fail '--target host must not start with -' ;;
+        localhost|*.localhost|127.*)
+            fail '--target is resolved from inside a container, so a loopback host reaches the container itself; give a registry on this host a non-loopback address'
+            ;;
+    esac
+    case "$target_port" in
+        ??????*) fail '--target port must be between 1 and 65535' ;;
+    esac
+    [ "$target_port" -ge 1 ] && [ "$target_port" -le 65535 ] ||
+        fail '--target port must be between 1 and 65535'
+fi
+
+command -v docker >/dev/null 2>&1 || fail 'docker is required'
+docker version --format '{{.Server.Version}}' >/dev/null 2>&1 ||
+    fail 'Docker Engine is not reachable'
+
+pins=$(uv run --project "$repository_root/integration" --frozen --quiet \
+    sdi-integration image-pins --result "$result") ||
+    fail "cannot read the image pins of $result"
+
+if [ "$action" = export ]; then
+    mkdir -p -- "$archive"
+else
+    [ -d "$archive" ] || fail "archive $archive does not exist"
+fi
+archive=$(CDPATH= cd -- "$archive" && pwd)
+
+if [ "$action" = seed ] && [ -n "$target" ]; then
+    archive_network=bridge
+else
+    archive_network=${project_name}_k3s-registry
+    if ! docker network inspect "$archive_network" >/dev/null 2>&1 ||
+        [ -z "$(docker ps --quiet \
+            --filter "label=com.docker.compose.project=$project_name" \
+            --filter label=com.docker.compose.service=registry \
+            --filter status=running)" ]; then
+        fail "the stack $project_name is not running; start it with bin/stack start"
+    fi
+fi
+
+user=$(id -u):$(id -g)
+archive_container=$project_name-frozen-images-$$
+errors=$(mktemp)
+trap 'docker rm --force "$archive_container" >/dev/null 2>&1 || :; rm -f -- "$errors"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+docker run --detach --name "$archive_container" --user "$user" \
+    --network "$archive_network" --env OTEL_TRACES_EXPORTER=none \
+    --volume "$archive:/var/lib/registry" "$registry_image" >/dev/null
+
+crane() {
+    docker run --rm --user "$user" --network "container:$archive_container" \
+        "$crane_image" "$@" --insecure
+}
+
+attempt=0
+until crane catalog "$archive_address" >/dev/null 2>&1; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ] || fail "the archive registry did not answer within 30 s"
+    sleep 1
+done
+
+if [ "$action" = export ]; then
+    source=$pipeline_address
+    source_name="the pipeline registry"
+    destination=$archive_address
+    destination_name="the archive $archive"
+else
+    source=$archive_address
+    source_name="the archive $archive"
+    destination=${target:-$pipeline_address}
+    destination_name=${target:-the pipeline registry}
+fi
+
+count=0
+while read -r repository digest platforms; do
+    tags=$(crane ls "$source/$repository" 2>"$errors") ||
+        fail "cannot list the tags of $repository in $source_name: $(cat -- "$errors")"
+    copied=
+    for tag in $tags; do
+        [ "$(crane digest "$source/$repository:$tag")" = "$digest" ] || continue
+        output=$(crane copy "$source/$repository@$digest" \
+            "$destination/$repository:$tag" 2>&1) ||
+            fail "cannot copy $repository@$digest to $destination_name: $output"
+        printf '%s:%s %s\n' "$repository" "$tag" "$digest"
+        copied=true
+    done
+    [ -n "$copied" ] || fail "$source_name holds no tag for $repository@$digest"
+    missing=
+    for pinned in "$digest" $platforms; do
+        crane manifest "$destination/$repository@$pinned" >/dev/null 2>&1 ||
+            missing="$missing $repository@$pinned"
+    done
+    [ -z "$missing" ] || fail "$destination_name is missing$missing"
+    count=$((count + 1))
+done <<EOF
+$pins
+EOF
+
+printf 'frozen-images: %s verified %s images in %s\n' "$action" "$count" "$destination_name"
