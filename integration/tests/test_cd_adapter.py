@@ -21,8 +21,8 @@ from sdi_pipeline_integration import _cd_adapter
 from sdi_pipeline_integration._adapter_kit import serve
 from sdi_pipeline_integration._cd_adapter import (
     KUBECTL_TIMEOUT_SECONDS,
-    STAND_IN,
     TEARDOWN_MARGIN_SECONDS,
+    VIRTUAL,
     WORK_LIMIT_DETAIL,
     Cluster,
     deploy,
@@ -495,6 +495,6 @@ def test_cd_a_cluster_silent_after_its_pods_ran_names_no_work_limit(
 def test_cd_the_minimum_work_limit_fits_the_longest_node_wait_and_two_calls() -> None:
     assert STAGES["cd"].grant.minimum_work_limit_seconds == (
         TEARDOWN_MARGIN_SECONDS
-        + STAND_IN.node_wait_seconds
+        + VIRTUAL.node_wait_seconds
         + 2 * KUBECTL_TIMEOUT_SECONDS
     )
