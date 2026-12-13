@@ -197,7 +197,7 @@ case "$action" in
         case "$action" in
             stop)
                 compose rm --force --stop --volumes $k3s_services >/dev/null 2>&1 || \
-                    fail 'cannot remove the K3s stand-in cluster'
+                    fail 'cannot remove the K3s virtual cluster'
                 container_ids=$(compose ps --all --quiet 2>/dev/null) || \
                     fail 'cannot inspect the stack before shutdown'
                 compose stop --timeout 60 >/dev/null 2>&1 || \
@@ -869,7 +869,7 @@ case "$action" in
         fi
         refuse_active_runner_job
         compose rm --force --stop --volumes $k3s_services >/dev/null 2>&1 || \
-            fail 'cannot remove the previous K3s stand-in cluster'
+            fail 'cannot remove the previous K3s virtual cluster'
         compose up --no-build --detach --wait --wait-timeout 240
         ;;
     register-runner)
