@@ -408,6 +408,48 @@ deployment/jenkins/bin/frozen-images seed --result <image-build-result.json> --a
 - `crane` and the archive registry are pinned by digest and run as the calling
   user, so the archive files stay owned by that user.
 
+### Single-Stage Run
+
+A single-Stage run executes one real Stage on its own, outside a pipeline
+integration run, from committed inputs. `run-stage` runs `sdi-integration
+execute-stage` with the Stage's real adapter descriptor in a throwaway container
+made from the stack's agent image, as `compose run --rm --no-deps`. Jenkins and
+GitHub are not involved. The Stages that would produce its other inputs are
+replaced by the files in a committed `--frozen-inputs` directory, and the target
+profile comes from `--run-request`:
+
+```sh acceptance=run-stage
+deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --project-name sdi-jenkins-verify build
+deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --project-name sdi-jenkins-verify run-stage image_build --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml --frozen-inputs runs/s-04/cd/c-05
+```
+
+- Run it on a started stack other than the live `sdi-jenkins`, which it refuses.
+  Virtual runs use `sdi-jenkins-verify`. An Image-build run needs that stack's
+  `buildkitd` and `registry`.
+- It refuses a checkout that is dirty, whose `HEAD` is not local `main`, that
+  lives under `.claude/worktrees/`, or whose `.git` is owned by a uid other than
+  the agent's. It also refuses when the agent images were not built from this
+  checkout, so run `build` first, as for `--prebuilt`.
+- The container mounts the checkout's `.git` read-only and the evidence
+  directory read-write, and nothing else from the checkout. The Stage reads its
+  committed inputs, and Image-build and CV their service repository, from the
+  commit at local `main`.
+- Ctrl-C stops the container with `docker stop`, which sends SIGTERM and waits
+  up to 60 seconds, so the Stage's own cleanup still runs.
+- Evidence goes to the git-ignored `artifacts/stage-runs/<UTC>-<pid>/`:
+  `attempt/` is the attempt root as `execute-stage` wrote it, `command.txt`
+  holds the command line, `commit.txt` the commit and whether it is on
+  `origin/main`, and `project.txt` the stack project. The execution ID is
+  assigned inside the run; `run-stage` prints it from the accepted attempt.
+
+The hand-written composition in a frozen inputs directory records the sha256
+of the inputs a real run receives. A changed service or composition config
+invalidates it, so pin it right before the run and commit the result:
+
+```sh acceptance=pin-frozen
+integration/scripts/regenerate-fixtures --pin-frozen runs/s-04/cd/c-05 --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml
+```
+
 ### GitHub Handoff Runners
 
 The protected handoff job runs on a dedicated self-hosted GitHub runner with the

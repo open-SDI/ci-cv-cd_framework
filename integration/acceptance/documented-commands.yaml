@@ -68,6 +68,14 @@ commands:
     document: deployment/jenkins/README.md
     mode: ephemeral_docker
     evidence: tests/test_frozen_images.py::test_export_and_seed_round_trip_pinned_images
+  - id: run-stage
+    document: deployment/jenkins/README.md
+    mode: controlled_fake
+    evidence: tests/test_stack_run_stage.py::test_runs_the_stage_with_only_git_and_evidence_mounted
+  - id: pin-frozen
+    document: deployment/jenkins/README.md
+    mode: automated
+    evidence: tests/test_fixture_regeneration.py::test_pin_frozen_pins_the_composition_to_a_real_runs_inputs
 inline_commands:
   - document: docs/scaffold-maintainer.md
     command: integration/scripts/verify
