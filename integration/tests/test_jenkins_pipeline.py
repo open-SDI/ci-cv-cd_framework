@@ -754,7 +754,13 @@ def _with_placement(
     [
         ("failed", cd.SUCCEEDED),
         ("failed", _changed(cd.FAILED, placements=cd.FAILED["placements"][:2])),
-        ("failed", _with_placement(cd.FAILED, 1, host="orin", node="orin")),
+        (
+            "failed",
+            _changed(
+                _with_placement(cd.FAILED, 1, host="orin", node="orin"),
+                nodes=[cd.node("orin")],
+            ),
+        ),
         ("failed", _changed(cd.FAILED, blueprint_id="s-04-tc-03-c-05-other")),
         (
             "failed",
