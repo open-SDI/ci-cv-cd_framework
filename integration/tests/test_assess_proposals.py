@@ -16,7 +16,7 @@ from tests._proposals import COMPLETE
 REPOSITORY_ROOT = Path(__file__).parents[2]
 SERVICE_REPOSITORY = REPOSITORY_ROOT / "service-repository"
 FAKE_DESCRIPTIONS = Path(__file__).parent / "data/service-descriptions"
-PROFILE = REPOSITORY_ROOT / "profiles/s-04/waffle-jetson-arm64.yaml"
+PROFILE = Path(__file__).parent / "data/proposal-target-profile.yaml"
 REQUIREMENTS = REPOSITORY_ROOT / "requirements/s-04/deliver-book-to-joe.md"
 
 

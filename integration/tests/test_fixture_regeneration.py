@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sdi_pipeline_integration._yaml_input import parse_yaml
+
 REPOSITORY_ROOT = Path(__file__).parents[2]
 CASES = "integration/fixtures/cases"
 # The cases and every input they are derived from.
@@ -116,6 +118,23 @@ def test_write_carries_a_config_change_through_every_stage(tmp_path: Path) -> No
             "image-build-s-04-tc-03-c-05/image-build-result.json",
         ]
     )
+
+
+def test_write_carries_the_profile_basis_into_the_payloads(tmp_path: Path) -> None:
+    root = _copy_inputs(tmp_path)
+    profile = root / "profiles/s-04/waffle-jetson-arm64.yaml"
+    document = parse_yaml(profile.read_bytes(), str(profile))
+    document["provenance"] = {"basis": "placeholder", "note": "A regeneration test."}
+    profile.write_text(json.dumps(document), encoding="utf-8")
+
+    written = _regenerate("--write", "--repository", str(root))
+
+    assert written.returncode == 0, written.stderr
+    composition = root / CASES / "composition-s-04-tc-03-c-05"
+    assert {
+        json.loads((composition / name).read_text(encoding="utf-8"))["profile_basis"]
+        for name in ("composition-blueprint.json", "deployment-schema.json")
+    } == {"placeholder"}
 
 
 def test_write_leaves_fresh_cases_untouched(tmp_path: Path) -> None:

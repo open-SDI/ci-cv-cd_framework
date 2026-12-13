@@ -9,9 +9,12 @@ Xycar AMD64, Burger native ARM64, Burger Xycar AMD64, Waffle Jetson ARM64, and
 Burger Jetson ARM64.
 
 Each profile's `provenance` says whether an accountable source declared its
-facts. All six are placeholders: their hardware and software values are
-assumed, not sourced or measured, so CI may check against these values but
-never counts them as evidence, and the composition outputs carry the label.
+facts, and the composition outputs carry that basis. The two Jetson profiles
+are declared: their values come from the ROBOTIS TurtleBot3 and NVIDIA JetPack
+documentation, and their camera and microphone from the USB webcam fitted to
+each lab robot. The other four are placeholders: their hardware and software
+values are assumed, not sourced or measured, so CI may check against these
+values but never counts them as evidence.
 Each host names one physical machine. In the Xycar profiles the AMD64 Xycar
 stands in for an AMD64 TurtleBot, and no fixed service split is supplied, so CI
 places services within the declared devices and connections. Their notes carry

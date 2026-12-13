@@ -266,6 +266,11 @@ def test_cd_cluster_has_a_node_for_every_s04_profile_host(path: Path) -> None:
     assert set(_profile(path.stem).hosts) <= set(CLUSTER_HOSTS)
 
 
+@pytest.mark.parametrize("name", ["waffle-jetson-arm64", "burger-jetson-arm64"])
+def test_the_jetson_profiles_are_declared(name: str) -> None:
+    assert _profile(name).provenance.basis == "declared"
+
+
 S04_MANIFEST: dict[str, Any] = {
     "apiVersion": "v1",
     "kind": "List",
