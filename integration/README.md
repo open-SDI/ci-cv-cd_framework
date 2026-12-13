@@ -473,6 +473,11 @@ it beside the schema and Stage-profile checks. `adapter-image --repository .
 --stage STAGE`, repeated once per Stage, prints the runtime image of each
 Stage's Jenkins adapter descriptor, one per line in argument order;
 `deployment/jenkins/bin/stack` selects the agent images with it.
+`image-pins --result PATH` prints each built image of one Image-build result,
+sorted by repository, as one line: the repository, the top-level digest, and
+the per-platform digests in the record's order. It skips failed placements and
+exits with status 2 when the result is missing or invalid or has no built
+image, as a Fixture result does.
 
 These commands are pipeline-facing primitives. Operators submit only through the
 fixed Jenkins job; they do not manually coordinate the primitives or reuse their

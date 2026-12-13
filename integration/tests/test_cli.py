@@ -96,6 +96,95 @@ def test_cli_prints_one_agent_image_per_stage_in_order(tmp_path: Path) -> None:
         assert completed.stderr.count(str(broken)) == 1, completed.stderr
 
 
+FIXTURE_RESULT = (
+    Path(__file__).parents[1]
+    / "fixtures/cases/image-build-s-04-tc-03-c-05/image-build-result.json"
+)
+
+
+def _image_build_result(images: list[dict[str, object]]) -> dict[str, object]:
+    fixture = json.loads(FIXTURE_RESULT.read_text())
+    return fixture | {"evidence_basis": "implemented", "images": images}
+
+
+def _built(service_id: str, digest: str, platforms: list[str]) -> dict[str, object]:
+    return {
+        "service_id": service_id,
+        "status": "built",
+        "repository": f"sdi/{service_id}",
+        "digest": f"sha256:{digest * 64}",
+        "platforms": [
+            {"architecture": architecture, "digest": f"sha256:{platform * 64}"}
+            for architecture, platform in zip(
+                ("amd64", "arm64"), platforms, strict=False
+            )
+        ],
+    }
+
+
+def _image_pins(result: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sdi-integration", "image-pins", "--result", str(result)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_image_pins_prints_each_built_image_sorted_by_repository(
+    tmp_path: Path,
+) -> None:
+    result = tmp_path / "image-build-result.json"
+    result.write_text(
+        json.dumps(
+            _image_build_result(
+                [
+                    _built("nav2-navigation", "a", ["b", "c"]),
+                    {
+                        "service_id": "mission-control",
+                        "status": "failed",
+                        "reason": "build-failed",
+                        "detail": "exit code: 100",
+                    },
+                    _built("localization", "d", ["e"]),
+                ]
+            )
+        )
+    )
+
+    completed = _image_pins(result)
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == (
+        f"sdi/localization sha256:{'d' * 64} sha256:{'e' * 64}\n"
+        f"sdi/nav2-navigation sha256:{'a' * 64} sha256:{'b' * 64} "
+        f"sha256:{'c' * 64}\n"
+    )
+
+
+def test_image_pins_refuses_a_result_without_a_pinnable_image(
+    tmp_path: Path,
+) -> None:
+    invalid = tmp_path / "invalid.json"
+    invalid.write_text(
+        json.dumps(_image_build_result([_built("localization", "z", ["e"])]))
+    )
+    malformed = tmp_path / "malformed.json"
+    malformed.write_text("{")
+    for result, reason in (
+        (tmp_path / "missing.json", "No such file"),
+        (malformed, "malformed.json"),
+        (invalid, "contract validation failed"),
+        (FIXTURE_RESULT, "no image was built"),
+    ):
+        completed = _image_pins(result)
+
+        assert completed.returncode == 2
+        assert completed.stdout == ""
+        assert completed.stderr.startswith("sdi-integration: ")
+        assert reason in completed.stderr
+
+
 def test_fixture_adapter_exposes_only_the_one_shot_run_operation() -> None:
     completed = subprocess.run(
         ["sdi-fixture-adapter", "--help"],
