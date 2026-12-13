@@ -149,3 +149,52 @@ def test_write_leaves_fresh_cases_untouched(tmp_path: Path) -> None:
 
 def _case_names() -> list[str]:
     return [path.name for path in (REPOSITORY_ROOT / CASES).iterdir() if path.is_dir()]
+
+
+def test_pin_frozen_pins_the_composition_to_a_real_runs_inputs(
+    tmp_path: Path,
+) -> None:
+    frozen = tmp_path / "c-05"
+    shutil.copytree(REPOSITORY_ROOT / "runs/s-04/cd/c-05", frozen)
+    for path in frozen.glob("*.json"):
+        document = json.loads(path.read_text())
+        for item in document["source_inputs"]:
+            item["sha256"] = "0" * 64
+        path.write_text(json.dumps(document))
+    case = parse_yaml(
+        (
+            REPOSITORY_ROOT / CASES / "composition-s-04-tc-03-c-05" / "case.yaml"
+        ).read_bytes(),
+        "case.yaml",
+    )
+    committed = {
+        item["slot"]: item["sha256"]
+        for item in case["match_inputs"]
+        if item["slot"]
+        in {"run_request", "requirements_specification", "target_profile"}
+    }
+
+    completed = _regenerate(
+        "--repository",
+        str(REPOSITORY_ROOT),
+        "--pin-frozen",
+        str(frozen),
+        "--run-request",
+        "runs/s-04/s-04-tc-03-c-05-fixture.yaml",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    blueprint = json.loads((frozen / "composition-blueprint.json").read_text())
+    schema = json.loads((frozen / "deployment-schema.json").read_text())
+    assert blueprint["source_inputs"] == schema["source_inputs"]
+    pinned = {item["slot"]: item["sha256"] for item in schema["source_inputs"]}
+    assert list(pinned) == [
+        "run_request",
+        "requirements_specification",
+        "target_profile",
+        "service_repository",
+        "composition_settings",
+    ]
+    assert {slot: pinned[slot] for slot in committed} == committed
+    assert "0" * 64 not in pinned.values()
+    assert [item["host"] for item in schema["placements"]] == ["waffle", "orin"]

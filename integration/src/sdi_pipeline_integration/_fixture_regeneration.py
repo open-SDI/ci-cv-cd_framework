@@ -7,6 +7,11 @@ size, and payload `source_inputs` entry from the working tree, in Stage order,
 through the same input encoding the runtime uses, and copies the target
 profile's provenance basis into each payload's `profile_basis`. Everything else
 in a case or payload stays hand-authored.
+
+It also pins the hand-written composition in a frozen inputs directory to the
+inputs a real run receives: the service repository and the committed
+composition config. A changed service invalidates those pins, so they are
+written right before the run that uses them and never freshness-checked.
 """
 
 from __future__ import annotations
@@ -21,12 +26,14 @@ from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml import YAML
 
+from ._composition_config import DEFAULT_COMPOSITION_CONFIG
 from ._contracts import (
     MobilityRequirementsSpecification,
     RunRequest,
     TargetExecutionProfile,
 )
 from ._json_input import parse_json
+from ._service_descriptions import SERVICE_REPOSITORY_ROOT
 from ._stage_contracts import (
     FixtureCase,
     FixtureInputMatch,
@@ -81,6 +88,7 @@ CASE_RUN_REQUESTS: dict[str, str] = {
     },
 }
 STAGE_ORDER = tuple(EXPECTED_STAGE_INPUT_SLOTS)
+FROZEN_COMPOSITION = ("composition-blueprint.json", "deployment-schema.json")
 
 
 def encode_payload(payload: object) -> bytes:
@@ -248,6 +256,36 @@ def _regenerated_payload(
     return encode_payload(payload)
 
 
+def pin_frozen_composition(
+    repository: Path, directory: Path, run_request_path: str
+) -> dict[Path, bytes]:
+    """Return a frozen composition re-pinned to the inputs a real run receives.
+
+    The image-build result beside it is real evidence and is never rewritten.
+    """
+    committed, profile_basis = _run_inputs(repository, run_request_path)
+    available = committed | {
+        "service_repository": service_repository_source(
+            repository / SERVICE_REPOSITORY_ROOT
+        ).content,
+        "composition_settings": composition_settings_source(
+            (repository / DEFAULT_COMPOSITION_CONFIG).read_bytes(),
+            path=DEFAULT_COMPOSITION_CONFIG,
+            generator=None,
+        ).content,
+    }
+    source_inputs = [
+        {"sha256": _digest(available[slot])[1], "slot": slot}
+        for slot in EXPECTED_STAGE_INPUT_SLOTS["composition"]
+    ]
+    return {
+        directory / name: _regenerated_payload(
+            directory / name, source_inputs, profile_basis, directory
+        )
+        for name in FROZEN_COMPOSITION
+    }
+
+
 def _stale_files(repository: Path) -> dict[Path, bytes]:
     return {
         path: content
@@ -281,6 +319,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
+    mode.add_argument(
+        "--pin-frozen",
+        type=Path,
+        metavar="DIR",
+        help="repository path of a frozen inputs directory whose hand-written "
+        "composition to re-pin",
+    )
+    parser.add_argument(
+        "--run-request",
+        help="repository path of the run request a --pin-frozen run uses",
+    )
     parser.add_argument(
         "--repository",
         type=Path,
@@ -288,8 +337,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="repository root holding the cases and their inputs",
     )
     arguments = parser.parse_args(argv)
+    if (arguments.pin_frozen is None) != (arguments.run_request is None):
+        parser.error("--pin-frozen and --run-request go together")
     try:
-        if arguments.write:
+        if arguments.pin_frozen is not None:
+            pinned = pin_frozen_composition(
+                arguments.repository,
+                arguments.repository / arguments.pin_frozen,
+                arguments.run_request,
+            )
+            for path, content in pinned.items():
+                path.write_bytes(content)
+        elif arguments.write:
             write_fixture_cases(arguments.repository)
         else:
             check_fixture_cases(arguments.repository)
