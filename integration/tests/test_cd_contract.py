@@ -86,6 +86,11 @@ def test_cd_result_carries_each_outcome(document: dict[str, Any]) -> None:
     assert _validate(document).domain_outcome == document["domain_outcome"]
 
 
+@pytest.mark.parametrize("kind", ["virtual", "device"])
+def test_cd_result_names_the_cluster_it_deployed_to(kind: str) -> None:
+    assert _validate(SUCCEEDED | {"cluster_kind": kind}).cluster_kind == kind
+
+
 @pytest.mark.parametrize(
     "reason",
     [

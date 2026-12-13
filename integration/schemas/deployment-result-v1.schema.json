@@ -216,7 +216,10 @@
       "type": "string"
     },
     "cluster_kind": {
-      "const": "virtual",
+      "enum": [
+        "virtual",
+        "device"
+      ],
       "title": "Cluster Kind",
       "type": "string"
     },

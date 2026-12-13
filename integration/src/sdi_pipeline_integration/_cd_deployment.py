@@ -65,6 +65,12 @@ VIRTUAL = Cluster(
     Path("/etc/sdi/k3s/kubeconfig.yaml"),
     frozenset({"burger", "waffle", "orin", "xycar"}),
 )
+DEVICE = Cluster(
+    "device",
+    "https://k3s-orin:6443",
+    Path("/run/secrets/cd-device-kubeconfig"),
+    frozenset({"orin", "waffle", "burger"}),
+)
 
 
 @dataclass(frozen=True)

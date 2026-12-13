@@ -527,7 +527,7 @@ PinnedImage = Annotated[
         pattern=r"^registry:5000/sdi/[a-z][a-z0-9]*(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}$",
     ),
 ]
-ClusterKind = Literal["virtual"]
+ClusterKind = Literal["virtual", "device"]
 PodPhase = Literal["Pending", "Running", "Succeeded", "Failed", "Unknown"]
 DeploymentGap = Literal[
     "unresolved-placement",
