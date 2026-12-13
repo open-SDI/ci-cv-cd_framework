@@ -866,10 +866,23 @@ refuse_active_runner_job() {
 # compose run --rm removes the container only while its client still runs, so
 # an interrupted run stops the container itself: docker stop sends SIGTERM and
 # the Stage's own cleanup runs before the container exits.
+# A client that has exited stays a zombie until wait, which kill -0 still finds.
+stage_run_client_running() {
+    [ -n "$run_pid" ] || return 1
+    client_state=$(ps -o stat= -p "$run_pid" 2>/dev/null) || return 1
+    case "$client_state" in
+        Z*) return 1 ;;
+    esac
+}
+
 interrupt_stage_run() {
     trap '' HUP INT TERM
-    docker stop --time 60 "$run_container" >/dev/null 2>&1 || :
-    wait "$run_pid" || :
+    # The container may not exist yet, so retry while its client still runs.
+    while stage_run_client_running; do
+        ! docker stop --time 60 "$run_container" >/dev/null 2>&1 || break
+        sleep 1
+    done
+    [ -z "$run_pid" ] || wait "$run_pid" || :
     docker rm "$run_container" >/dev/null 2>&1 || :
     printf 'stack: run-stage interrupted; evidence in %s\n' "$evidence" >&2
     exit "$1"
@@ -898,6 +911,7 @@ run_single_stage() {
     run_container=$project_name-run-stage-$$
     granted=none
     [ "$run_stage" = cd ] || granted=service-repository
+    run_pid=
     trap 'interrupt_stage_run 129' HUP
     trap 'interrupt_stage_run 130' INT
     trap 'interrupt_stage_run 143' TERM
@@ -917,6 +931,10 @@ if [ "$granted" = service-repository ]; then
     mkdir /tmp/commit
     git -C /run/sdi/checkout.git archive "$commit" service-repository |
         tar -x -C /tmp/commit
+    [ -d /tmp/commit/service-repository ] || {
+        printf "run-stage: the commit has no service-repository\n" >&2
+        exit 2
+    }
     set -- "$@" --service-repository /tmp/commit/service-repository
 fi
 exec sdi-integration "$@"
@@ -927,8 +945,10 @@ exec sdi-integration "$@"
     status=0
     wait "$run_pid" || status=$?
     trap - HUP INT TERM
-    [ "$status" -eq 0 ] || \
-        fail "execute-stage exited $status; evidence in $evidence"
+    if [ "$status" -ne 0 ]; then
+        printf 'stack: execute-stage exited %s; evidence in %s\n' "$status" "$evidence" >&2
+        exit "$status"
+    fi
     python3 - "$evidence/attempt/accepted-attempt.json" <<'PY' || \
         fail "cannot read the accepted attempt in $evidence/attempt"
 import json

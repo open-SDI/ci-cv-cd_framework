@@ -33,6 +33,9 @@ RUN_STAGE = (
 )
 
 FAKE_DOCKER = r"""#!/bin/sh
+case "$*" in
+    'compose '*' run --rm --no-deps '*) printf '%s\n' "$$" > "$DOCKER_LOG.run-pid" ;;
+esac
 printf '%s' "$*" | tr '\n' ' ' >> "$DOCKER_LOG"
 printf '\n' >> "$DOCKER_LOG"
 case "$*" in
@@ -43,7 +46,6 @@ case "$*" in
     'run --rm --network none --entrypoint id '*)
         printf '%s\n' "${FAKE_CONTAINER_UID:-$(id -u)}" ;;
     'compose '*' run --rm --no-deps '*)
-        printf '%s\n' "$$" > "$DOCKER_LOG.run-pid"
         [ -z "${FAKE_HANG:-}" ] || exec sleep 30
         for argument do
             case "$argument" in
