@@ -19,6 +19,7 @@ from ruamel.yaml import YAML
 from sdi_pipeline_integration._cd_deployment import (
     VIRTUAL,
     CdInputs,
+    Evaluated,
     Gap,
     Pin,
     deployment_result,
@@ -33,6 +34,7 @@ from sdi_pipeline_integration._domain_contracts import (
     DeploymentResult,
     DeploymentSchema,
     ImageBuildResult,
+    NodeIdentity,
     SourceInputDigest,
 )
 from sdi_pipeline_integration._yaml_input import parse_yaml
@@ -800,8 +802,23 @@ def test_cd_assembles_a_result_from_judged_pods_that_matches_the_schema() -> Non
     ]
     pods[2]["spec"]["nodeName"] = "orin"
 
+    nodes = [
+        NodeIdentity(
+            host=host,
+            machine_id="",
+            os_image="K3s v1.33.5+k3s1",
+            kernel_version="6.18.33.2-microsoft-standard-WSL2",
+            architecture="amd64",
+            kubelet_version="v1.33.5+k3s1",
+        )
+        for host in ("orin", "waffle")
+    ]
+
     result = deployment_result(
-        inputs, VIRTUAL, judge(planned, _pods(*pods)), render(planned)
+        inputs,
+        VIRTUAL,
+        judge(planned, _pods(*pods)),
+        Evaluated(render(planned), nodes),
     )
 
     assert result.domain_outcome == "failed"
@@ -811,4 +828,5 @@ def test_cd_assembles_a_result_from_judged_pods_that_matches_the_schema() -> Non
         "deployed",
     ]
     assert result.manifest == render(planned)
+    assert result.nodes == nodes
     _matches_schema(result)

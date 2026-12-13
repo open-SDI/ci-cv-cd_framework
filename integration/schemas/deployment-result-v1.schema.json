@@ -141,6 +141,53 @@
       "type": "object"
     },
     "JsonValue": {},
+    "NodeIdentity": {
+      "additionalProperties": false,
+      "description": "What the kubelet of a placed host's node reported about its machine.\n\nThe machine ID is the OS install's /etc/machine-id, so it follows an SD\ncard between boards. A virtual node reports it empty.",
+      "properties": {
+        "architecture": {
+          "minLength": 1,
+          "title": "Architecture",
+          "type": "string"
+        },
+        "host": {
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "title": "Host",
+          "type": "string"
+        },
+        "kernel_version": {
+          "minLength": 1,
+          "title": "Kernel Version",
+          "type": "string"
+        },
+        "kubelet_version": {
+          "minLength": 1,
+          "title": "Kubelet Version",
+          "type": "string"
+        },
+        "machine_id": {
+          "pattern": "^(?:[0-9a-f]{32})?$",
+          "title": "Machine Id",
+          "type": "string"
+        },
+        "os_image": {
+          "minLength": 1,
+          "title": "Os Image",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "machine_id",
+        "os_image",
+        "kernel_version",
+        "architecture",
+        "kubelet_version"
+      ],
+      "title": "NodeIdentity",
+      "type": "object"
+    },
     "SourceInputDigest": {
       "additionalProperties": false,
       "description": "Stable exact-byte input correlation embedded in Domain outputs.",
@@ -207,7 +254,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "How CD deployed one composition to the cluster that cluster_kind names.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster.",
+  "description": "How CD deployed one composition to the cluster that cluster_kind names.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster. The nodes\nname the machine behind each placed host and are recorded with it; a\nresult stored before CD recorded nodes holds a manifest alone.",
   "properties": {
     "blueprint_id": {
       "maxLength": 63,
@@ -266,6 +313,13 @@
       },
       "title": "Manifest",
       "type": "object"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/NodeIdentity"
+      },
+      "title": "Nodes",
+      "type": "array"
     },
     "placements": {
       "items": {

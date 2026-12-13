@@ -17,6 +17,7 @@ from tests._cd_evidence import (
     crash_looping,
     deployed,
     image,
+    node,
     result,
     undeployed,
 )
@@ -84,6 +85,26 @@ CRASH = crash_looping("fixture-navigation")
 )
 def test_cd_result_carries_each_outcome(document: dict[str, Any]) -> None:
     assert _validate(document).domain_outcome == document["domain_outcome"]
+
+
+@pytest.mark.parametrize("document", [SUCCEEDED, FAILED], ids=["succeeded", "failed"])
+def test_cd_a_result_stored_before_nodes_were_recorded_stays_valid(
+    document: dict[str, Any],
+) -> None:
+    assert _validate(_without(document, "nodes")).nodes is None
+
+
+def test_cd_result_names_the_node_behind_each_placed_host() -> None:
+    nodes = _validate(SUCCEEDED).nodes
+
+    assert nodes is not None
+    assert [item.model_dump() for item in nodes] == [node("orin"), node("waffle")]
+
+
+def test_cd_a_virtual_node_may_report_an_empty_machine_id() -> None:
+    virtual = [node("orin") | {"machine_id": ""}, node("waffle")]
+
+    _validate(SUCCEEDED | {"nodes": virtual})
 
 
 @pytest.mark.parametrize("kind", ["virtual", "device"])
@@ -289,6 +310,34 @@ def test_cd_result_written_before_the_kubernetes_reason_still_validates() -> Non
             SUCCEEDED | {"application_status": "not_evaluated"},
             "Extra inputs are not permitted",
         ),
+        (
+            NOT_EVALUATED | {"nodes": [node("orin"), node("waffle")]},
+            "a result holds nodes only when it was evaluated",
+        ),
+        (SUCCEEDED | {"nodes": None}, "nodes must be omitted when unknown"),
+        (SUCCEEDED | {"nodes": [node("orin")]}, "nodes name exactly the placed hosts"),
+        (
+            SUCCEEDED | {"nodes": [node("orin"), node("waffle"), node("burger")]},
+            "nodes name exactly the placed hosts",
+        ),
+        (
+            SUCCEEDED | {"nodes": [node("orin"), node("orin"), node("waffle")]},
+            "node host values must be unique",
+        ),
+        (
+            SUCCEEDED
+            | {"nodes": [node("orin") | {"system_uuid": "x"}, node("waffle")]},
+            "Extra inputs are not permitted",
+        ),
+        (
+            SUCCEEDED
+            | {"nodes": [node("orin") | {"machine_id": "0F3C" * 8}, node("waffle")]},
+            "machine_id",
+        ),
+        (
+            SUCCEEDED | {"nodes": [_without(node("orin"), "os_image"), node("waffle")]},
+            "os_image",
+        ),
     ],
     ids=[
         "succeeded-with-a-failed-placement",
@@ -327,6 +376,14 @@ def test_cd_result_written_before_the_kubernetes_reason_still_validates() -> Non
         "devices-cluster",
         "no-cluster-kind",
         "fixture-application-status",
+        "not-evaluated-with-nodes",
+        "null-nodes",
+        "nodes-missing-a-placed-host",
+        "nodes-with-an-unplaced-host",
+        "duplicate-node",
+        "node-with-system-uuid",
+        "machine-id-not-lowercase-hex",
+        "node-without-os-image",
     ],
 )
 def test_cd_result_rejects_a_broken_rule(document: dict[str, Any], rule: str) -> None:

@@ -1,7 +1,8 @@
 """The CD adapter's run sequence against a kubectl that replays recorded state.
 
-The fake kubectl logs each call and answers `get nodes` and `get pods` with
-JSON shaped like a K3s v1.33.5 reply. It proves the calls the adapter makes and
+The fake kubectl logs each call and answers `get nodes` with a node list
+recorded from the virtual cluster, and `get pods` with JSON shaped like a
+K3s v1.33.5 reply. It proves the calls the adapter makes and
 the bounds it keeps, not that it drives a cluster; the k3s tier proves that.
 """
 
@@ -75,14 +76,18 @@ for kind in kinds:
 """
 
 
+RECORDED_NODES = json.loads(
+    (Path(__file__).parent / "data" / "cd-nodes" / "nodes.json").read_text()
+)
+
+
 def _nodes(ready: Collection[str]) -> dict[str, Any]:
-    return {
+    """Answer with the recorded virtual node list, cut to the Ready hosts."""
+    return RECORDED_NODES | {
         "items": [
-            {
-                "metadata": {"name": host, "labels": {"sdi/host": host}},
-                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-            }
-            for host in ready
+            node
+            for node in RECORDED_NODES["items"]
+            if node["metadata"]["name"] in ready
         ]
     }
 
@@ -224,6 +229,34 @@ def test_cd_every_kubectl_call_names_the_cluster_and_a_cache_directory(
         stage.namespace,
         "--wait=false",
         "--ignore-not-found",
+    ]
+
+
+def test_cd_the_node_read_that_proves_readiness_names_each_placed_hosts_node(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    nodes = _nodes(VIRTUAL.hosts)
+    waffle = next(
+        item for item in nodes["items"] if item["metadata"]["name"] == "waffle"
+    )
+    waffle["status"]["nodeInfo"] |= {"machineID": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10"}
+    fake.answer(nodes=nodes)
+
+    run = _stage(tmp_path).run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert run.evidence is not None
+    assert [call["argv"][7:9] for call in fake.calls()].count(["get", "nodes"]) == 1
+    recorded = {
+        "os_image": "K3s v1.33.5+k3s1",
+        "kernel_version": "6.18.33.2-microsoft-standard-WSL2",
+        "architecture": "amd64",
+        "kubelet_version": "v1.33.5+k3s1",
+    }
+    assert [item.model_dump() for item in run.evidence.nodes or []] == [
+        {"host": "waffle", "machine_id": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10"} | recorded,
+        {"host": "xycar", "machine_id": ""} | recorded,
     ]
 
 
