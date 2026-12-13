@@ -30,11 +30,11 @@ commit.
 
 - Never regenerate these files. `regenerate-fixtures --pin-frozen` refuses a
   directory that holds an Image-build result.
-- `integration/tests/test_frozen_cd_inputs.py` fails when the target profile changes. A new
-  profile, or any other change to these inputs, needs a new canonical
-  Image-build run, a new export, and a new commit of all three files.
-- After `stack destroy`, the pipeline registry is empty. Copy the images back
-  before the next run:
+- `integration/tests/test_frozen_cd_inputs.py` fails when the target profile
+  changes. A new profile, or any other change to these inputs, needs a new
+  canonical Image-build run, a new export, and a new commit of all three files.
+- A newly started stack, including one started after `stack destroy`, has an
+  empty pipeline registry. Copy the images in before the first CD run:
 
 ```sh
 deployment/jenkins/bin/frozen-images --project-name sdi-jenkins-verify seed --result runs/s-04/cd/c-05/image-build-result.json --archive ~/sdi-frozen-images/s-04-cd-c-05
