@@ -450,6 +450,47 @@ invalidates it, so pin it right before the run and commit the result:
 integration/scripts/regenerate-fixtures --pin-frozen runs/s-04/cd/c-05 --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml
 ```
 
+### Device Stack
+
+A device stack runs CD against the real device cluster, whose API server is the
+Orin at `192.168.77.2` on a direct Ethernet cable. It is a separate Compose
+project, `sdi-cd-device`, with its own `controller.env`. That file sets the
+optional key `JENKINS_CD_DEVICE_KUBECONFIG_FILE` to a copy of the Orin's
+`/etc/rancher/k3s/k3s.yaml`, unedited. The copy passes the same check as the
+other secret files: absolute, outside the checkout, owned by the operator, and
+mode `0600`. Copy it again after the Orin is reinstalled or its client
+certificate rotates.
+
+When the key is set, every `bin/stack` action that reads `controller.env`
+layers `compose.device.yaml` onto `compose.yaml`. The override mounts the file into `cd` as the secret
+`cd-device-kubeconfig`, and maps `k3s-orin` to `192.168.77.2` in `cd` only. The
+CD adapter dials the device cluster at `https://k3s-orin:6443` exactly when
+`/run/secrets/cd-device-kubeconfig` exists, and the virtual cluster otherwise.
+Without the key, the stack and its rendered Compose configuration are unchanged.
+
+A device stack is set up and built, but never started. `start`,
+`start-controller`, `register-runner`, `reconcile-agent`, and `resume` refuse it,
+so a GitHub-dispatched pipeline can never reach the robots. Run CD on it with
+`run-stage`:
+
+```sh acceptance=device-run-stage
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device setup
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device build
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device run-stage cd --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml --frozen-inputs runs/s-04/cd/c-05
+```
+
+- Before the Stage starts, `run-stage cd` lists the device cluster's namespaces.
+  It refuses while any `sdi-*` namespace exists, including one still
+  terminating, and prints the `sudo k3s kubectl delete namespace ...` command to
+  run on the Orin. A failed listing reports that it cannot reach the cluster;
+  an empty one prints `no sdi-* namespaces left on the device cluster`.
+- After every CD run, `run-stage` fails when the result's `cluster_kind` is not
+  the kind the stack's `controller.env` implies: `device` with the key and
+  `virtual` without it.
+- `setup` is still needed, because Compose interpolates every agent secret path.
+- The virtual `k3s-*` services are not used in a device stack, which never
+  starts them.
+
 ### GitHub Handoff Runners
 
 The protected handoff job runs on a dedicated self-hosted GitHub runner with the

@@ -1,15 +1,18 @@
-"""Black-box checks for `bin/stack run-stage`, the single-Stage run verb."""
+"""Black-box checks for `bin/stack run-stage` and the device stack it runs CD on."""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+import pytest
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
 STACK = REPOSITORY_ROOT / "deployment" / "jenkins" / "bin" / "stack"
@@ -31,6 +34,8 @@ RUN_STAGE = (
     "--frozen-inputs",
     FROZEN_INPUTS,
 )
+RUN_CD = ("run-stage", "cd", *RUN_STAGE[2:])
+DEVICE_OVERRIDE = "compose.device.yaml"
 
 FAKE_DOCKER = r"""#!/bin/sh
 case "$*" in
@@ -45,6 +50,12 @@ case "$*" in
         for image do printf 'sha256:%s-%s\n' "${FAKE_IMAGE_ID:-1}" "$image"; done ;;
     'run --rm --network none --entrypoint id '*)
         printf '%s\n' "${FAKE_CONTAINER_UID:-$(id -u)}" ;;
+    'compose '*' run --rm --no-deps -T --entrypoint kubectl cd '*)
+        if [ -n "${FAKE_UNREACHABLE:-}" ]; then
+            printf 'dial tcp 192.168.77.2:6443: i/o timeout\n' >&2
+            exit 1
+        fi
+        printf '%b' "${FAKE_NAMESPACES:-default Active\nkube-system Active\n}" ;;
     'compose '*' run --rm --no-deps '*)
         [ -z "${FAKE_HANG:-}" ] || exec sleep 30
         for argument do
@@ -56,6 +67,11 @@ case "$*" in
         printf '%s\n' '{"correlation":{"execution_id":"single-stage-run"},'\
 '"domain_outcome":"passed","execution_conclusion":"succeeded"}' \
             > "$evidence/attempt/accepted-attempt.json"
+        if [ -n "${FAKE_CLUSTER_KIND:-}" ]; then
+            mkdir "$evidence/attempt/outputs"
+            printf '{"cluster_kind":"%s"}\n' "$FAKE_CLUSTER_KIND" \
+                > "$evidence/attempt/outputs/deployment-result.json"
+        fi
         printf '{}\n' ;;
     'stop --time 60 '*) kill "$(cat "$DOCKER_LOG.run-pid")" ;;
 esac
@@ -155,10 +171,17 @@ class _Checkout:
             f"JENKINS_CV_AGENT_SECRET_FILE={secrets['cv']}\n"
             f"JENKINS_CD_AGENT_SECRET_FILE={secrets['cd']}\n"
         )
+        self.kubeconfig = state / "orin-kubeconfig"
         tree = _git(self.repository, "rev-parse", "HEAD^{tree}")
         (state / "build-stamp").write_text(
             "\n".join([tree, *(f"sha256:1-{image}" for image in AGENT_IMAGES)]) + "\n"
         )
+
+    def make_device(self, mode: int = 0o600) -> None:
+        self.kubeconfig.write_text("apiVersion: v1\nkind: Config\n")
+        self.kubeconfig.chmod(mode)
+        with self.config.open("a") as config:
+            config.write(f"JENKINS_CD_DEVICE_KUBECONFIG_FILE={self.kubeconfig}\n")
 
     def command(
         self, *arguments: str, checkout: Path | None = None
@@ -181,14 +204,28 @@ class _Checkout:
             text=True,
         )
 
+    def compose_calls(self) -> list[str]:
+        return [
+            line
+            for line in self.docker_log.read_text().splitlines()
+            if line.startswith("compose ")
+        ]
+
     def calls(self) -> list[str]:
         return [
-            line.split("/compose.yaml ", 1)[-1]
+            re.split(r"/compose(?:\.device)?\.yaml ", line)[-1]
             for line in self.docker_log.read_text().splitlines()
         ]
 
     def stage_runs(self) -> list[str]:
-        return [call for call in self.calls() if call.startswith("run --rm --no-deps")]
+        return [
+            call
+            for call in self.calls()
+            if call.startswith("run --rm --no-deps -T --name")
+        ]
+
+    def namespace_checks(self) -> list[str]:
+        return [call for call in self.calls() if "--entrypoint kubectl" in call]
 
     def evidence(self) -> list[Path]:
         return sorted((self.repository / "artifacts" / "stage-runs").glob("*"))
@@ -235,6 +272,7 @@ def test_runs_the_stage_with_only_git_and_evidence_mounted(tmp_path: Path) -> No
         "run-stage: execution single-stage-run succeeded passed\n"
         f"run-stage: evidence in {evidence}\n"
     )
+    assert DEVICE_OVERRIDE not in checkout.docker_log.read_text()
 
 
 def test_refuses_the_live_project(tmp_path: Path) -> None:
@@ -325,3 +363,159 @@ def test_interrupting_a_run_stops_the_container_with_sigterm(tmp_path: Path) -> 
     ]
     assert started.stderr is not None
     assert "run-stage interrupted; evidence in" in started.stderr.read()
+
+
+def test_a_device_stack_checks_namespaces_and_layers_the_override(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run(
+        "--project-name", "sdi-cd-device", *RUN_CD, FAKE_CLUSTER_KIND="device"
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.startswith(
+        "run-stage: no sdi-* namespaces left on the device cluster\n"
+    )
+    [check] = checkout.namespace_checks()
+    assert check == (
+        "run --rm --no-deps -T --entrypoint kubectl cd"
+        " --kubeconfig /run/secrets/cd-device-kubeconfig"
+        " --server https://k3s-orin:6443 --cache-dir /tmp/kubectl-cache"
+        " --request-timeout=20s get namespaces --no-headers"
+        " --output custom-columns=NAME:.metadata.name,PHASE:.status.phase"
+    )
+    assert len(checkout.stage_runs()) == 1
+    compose_calls = checkout.compose_calls()
+    assert len(compose_calls) == 2
+    assert all(
+        f"/compose.yaml --file {checkout.repository}/deployment/jenkins/"
+        f"{DEVICE_OVERRIDE} run " in call
+        for call in compose_calls
+    )
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        ("start",),
+        ("register-runner", "upstream"),
+        ("start-controller",),
+        ("reconcile-agent", "cd"),
+        ("resume",),
+    ],
+    ids=lambda action: action[0],
+)
+def test_a_device_stack_is_never_started(
+    tmp_path: Path, action: tuple[str, ...]
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *action)
+
+    assert completed.returncode == 2
+    assert completed.stderr == (
+        f"stack: {action[0]} refuses a device stack, whose controller.env sets"
+        " JENKINS_CD_DEVICE_KUBECONFIG_FILE; run CD on it with run-stage cd\n"
+    )
+    assert checkout.calls() == []
+
+
+def test_refuses_a_device_kubeconfig_readable_by_others(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device(mode=0o644)
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_CD)
+
+    assert "must not be accessible by group or other users" in _refused(
+        completed, checkout
+    )
+    assert not checkout.namespace_checks()
+
+
+def test_refuses_a_device_cluster_with_sdi_namespaces_left(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run(
+        "--project-name",
+        "sdi-cd-device",
+        *RUN_CD,
+        FAKE_NAMESPACES=(
+            "default Active\\nsdi-c05-a Active\\nsdi-c05-b Terminating\\n"
+        ),
+    )
+
+    assert _refused(completed, checkout) == (
+        "stack: run-stage refuses a device cluster that still has sdi-* namespaces:"
+        " sdi-c05-a (Active) sdi-c05-b (Terminating); clear them on the Orin with:"
+        " sudo k3s kubectl delete namespace sdi-c05-a sdi-c05-b\n"
+    )
+    assert checkout.evidence() == []
+
+
+def test_tells_an_unreachable_device_cluster_apart(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run(
+        "--project-name", "sdi-cd-device", *RUN_CD, FAKE_UNREACHABLE="1"
+    )
+
+    stderr = _refused(completed, checkout)
+    assert "cannot reach the cluster at https://k3s-orin:6443" in stderr
+    assert "namespaces left" not in completed.stdout + stderr
+
+
+@pytest.mark.parametrize(
+    ("device", "result_kind", "stack_kind"),
+    [(True, "virtual", "device"), (False, "device", "virtual")],
+)
+def test_fails_when_the_result_names_another_cluster_kind(
+    tmp_path: Path, *, device: bool, result_kind: str, stack_kind: str
+) -> None:
+    checkout = _Checkout(tmp_path)
+    if device:
+        checkout.make_device()
+
+    completed = checkout.run(
+        "--project-name", PROJECT, *RUN_CD, FAKE_CLUSTER_KIND=result_kind
+    )
+
+    assert completed.returncode == 2
+    [evidence] = checkout.evidence()
+    assert completed.stderr == (
+        f"stack: the CD result's cluster_kind is {result_kind},"
+        f" but this is a {stack_kind} stack; evidence in {evidence}\n"
+    )
+
+
+def test_a_cd_attempt_without_a_result_leaves_the_kind_unchecked(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_CD)
+
+    assert completed.returncode == 0, completed.stderr
+    assert (
+        "run-stage: the CD attempt wrote no deployment result,"
+        " so its cluster_kind is unchecked\n"
+    ) in completed.stdout
+
+
+def test_a_device_stack_checks_no_namespaces_for_other_stages(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_STAGE)
+
+    assert completed.returncode == 0, completed.stderr
+    assert not checkout.namespace_checks()
+    assert len(checkout.stage_runs()) == 1
