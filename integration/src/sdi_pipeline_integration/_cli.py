@@ -10,6 +10,7 @@ import shutil
 import signal
 import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -196,6 +197,11 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     execute.add_argument("--descriptor-path", required=True)
     execute.add_argument("--attempt-root", type=Path, required=True)
     _add_supplied_input_arguments(execute, require_service_repository=False)
+    execute.add_argument(
+        "--frozen-inputs",
+        help="repository directory, read at the resolved commit, whose files "
+        "fill the Stage's granted Stage-produced inputs by their registry names",
+    )
     preflight = commands.add_parser(
         "preflight-jenkins-run",
         help="revalidate one Jenkins submission and its complete execution topology",
@@ -634,7 +640,10 @@ def main(  # noqa: C901, PLR0911, PLR0912, PLR0915
                     run_request_path=arguments.run_request_path,
                     descriptor_path=arguments.descriptor_path,
                     attempt_root=arguments.attempt_root,
-                    supplied=_supplied_inputs(arguments),
+                    supplied=replace(
+                        _supplied_inputs(arguments),
+                        frozen_inputs=arguments.frozen_inputs,
+                    ),
                 )
         except ExternalCancellation as cancellation:
             if not attempt_existed:
