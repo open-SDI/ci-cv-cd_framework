@@ -18,6 +18,7 @@ from ._adapter_kit import SUCCEEDED, Outcome, Verdict, serve
 from ._cd_deployment import (
     HOST_LABEL,
     SERVICE_LABEL,
+    VIRTUAL,
     CdInputs,
     Gap,
     deployment_result,
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ._adapter_kit import Diagnostic, Invocation, Succeeded
-    from ._cd_deployment import Manifest, Pin
+    from ._cd_deployment import Cluster, Manifest, Pin
     from ._domain_contracts import DeploymentResult, PlacementRecord
 
 KUBECTL_TIMEOUT_SECONDS = 20
@@ -59,26 +60,15 @@ NODES_NOT_READY = Outcome(
     "failed",
     "not_evaluated",
     "dependency",
-    "The virtual cluster had no Ready node for every placed host in time.",
+    "The cluster had no Ready node for every placed host in time.",
 )
 CLUSTER_ERROR = Outcome(
     "cluster-error",
     "failed",
     "not_evaluated",
     "dependency",
-    "kubectl failed against the virtual cluster.",
+    "kubectl failed against the cluster.",
 )
-
-
-@dataclass(frozen=True)
-class Cluster:
-    server: str
-    kubeconfig: Path
-    node_wait_seconds: float = 120
-    settle_seconds: float = 60
-
-
-VIRTUAL = Cluster("https://k3s-xycar:6443", Path("/etc/sdi/k3s/kubeconfig.yaml"))
 
 
 class KubectlError(Exception):
@@ -187,9 +177,9 @@ class _List(_Kubernetes):
 def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
     diagnostic = invocation.diagnostic
     inputs = _read(invocation)
-    pins = pin(inputs)
+    pins = pin(inputs, cluster)
     if isinstance(pins, Gap):
-        return _verdict(diagnostic, deployment_result(inputs, pins.placements))
+        return _verdict(diagnostic, deployment_result(inputs, cluster, pins.placements))
     manifest = _as_published(render(pins))
     deadline = invocation.deadline_monotonic - TEARDOWN_MARGIN_SECONDS
     namespace = f"sdi-{invocation.request.correlation.execution_id}"
@@ -238,7 +228,7 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
             _delete(ending, namespace, diagnostic)
     if not held:
         records = tuple(_cut(item, starting) for item in records)
-    return _verdict(diagnostic, deployment_result(inputs, records, manifest))
+    return _verdict(diagnostic, deployment_result(inputs, cluster, records, manifest))
 
 
 def _as_published(manifest: Manifest) -> Manifest:

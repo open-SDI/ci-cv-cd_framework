@@ -11,6 +11,7 @@ import json
 import sys
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,12 +23,10 @@ from sdi_pipeline_integration._adapter_kit import serve
 from sdi_pipeline_integration._cd_adapter import (
     KUBECTL_TIMEOUT_SECONDS,
     TEARDOWN_MARGIN_SECONDS,
-    VIRTUAL,
     WORK_LIMIT_DETAIL,
-    Cluster,
     deploy,
 )
-from sdi_pipeline_integration._cd_deployment import CLUSTER_HOSTS, manifest_yaml
+from sdi_pipeline_integration._cd_deployment import VIRTUAL, Cluster, manifest_yaml
 from sdi_pipeline_integration._domain_contracts import FailedPlacement
 from sdi_pipeline_integration._stage_registry import STAGES
 
@@ -134,7 +133,7 @@ class _FakeCluster:
         binary.write_text(FAKE_KUBECTL.format(python=sys.executable, state=str(root)))
         binary.chmod(0o755)
         monkeypatch.setenv("PATH", f"{binary.parent}:/usr/bin:/bin")
-        self.answer(nodes=_nodes(CLUSTER_HOSTS), pods=_pods())
+        self.answer(nodes=_nodes(VIRTUAL.hosts), pods=_pods())
 
     def answer(self, **replies: dict[str, Any]) -> None:
         for kind, reply in replies.items():
@@ -147,7 +146,7 @@ class _FakeCluster:
         (self.root / f"{name}.slow").write_text(f"{seconds} {from_call}")
 
     def cluster(self, **timing: float) -> Cluster:
-        return Cluster(SERVER, self.root / "kubeconfig.yaml", **timing)
+        return replace(VIRTUAL, kubeconfig=self.root / "kubeconfig.yaml", **timing)
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.root / "calls.jsonl"
@@ -299,6 +298,7 @@ def test_cd_a_kubectl_failure_is_machinery_and_still_deletes_the_namespace(
     assert run.response.execution_conclusion == "failed"
     assert run.response.reason is not None
     assert run.response.reason.code == "sdi.cd.cluster-error"
+    assert run.response.reason.summary == "kubectl failed against the cluster."
     assert run.evidence is None
     assert "error: the fake cluster refused" in run.diagnostic
     assert [call["argv"][7] for call in fake.calls()][-2:] == ["apply", "delete"]

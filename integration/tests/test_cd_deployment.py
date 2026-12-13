@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 from ruamel.yaml import YAML
 
 from sdi_pipeline_integration._cd_deployment import (
-    CLUSTER_HOSTS,
+    VIRTUAL,
     CdInputs,
     Gap,
     Pin,
@@ -204,14 +204,14 @@ def test_cd_records_the_first_reason_in_order_and_blocks_the_rest(
         {"fixture-navigation": placement}, {"fixture-navigation": image}, profile
     )
 
-    planned = pin(inputs)
+    planned = pin(inputs, VIRTUAL)
 
     assert _reasons(planned) == {
         "fixture-localization": "blocked",
         "fixture-navigation": reason,
         "fixture-mission-control": "blocked",
     }
-    result = deployment_result(inputs, _gap(planned))
+    result = deployment_result(inputs, VIRTUAL, _gap(planned))
     assert result.domain_outcome == "not_evaluated"
     assert result.manifest is None
     _matches_schema(result)
@@ -235,7 +235,7 @@ def test_cd_records_each_gap_and_keeps_an_unresolved_placement_without_a_host() 
         },
     )
 
-    planned = pin(inputs)
+    planned = pin(inputs, VIRTUAL)
 
     assert [item.model_dump(exclude_none=True) for item in _gap(planned)] == [
         {
@@ -256,14 +256,14 @@ def test_cd_records_each_gap_and_keeps_an_unresolved_placement_without_a_host() 
             "reason": "no-image-for-architecture",
         },
     ]
-    _matches_schema(deployment_result(inputs, _gap(planned)))
+    _matches_schema(deployment_result(inputs, VIRTUAL, _gap(planned)))
 
 
 @pytest.mark.parametrize(
     "path", sorted((REPOSITORY_ROOT / "profiles" / "s-04").glob("*.yaml"))
 )
 def test_cd_cluster_has_a_node_for_every_s04_profile_host(path: Path) -> None:
-    assert set(_profile(path.stem).hosts) <= set(CLUSTER_HOSTS)
+    assert set(_profile(path.stem).hosts) <= VIRTUAL.hosts
 
 
 S04_MANIFEST: dict[str, Any] = {
@@ -303,7 +303,7 @@ S04_MANIFEST: dict[str, Any] = {
 def test_cd_renders_an_s04_combination_with_arm64_hosts_to_per_platform_digests() -> (
     None
 ):
-    planned = pin(_inputs())
+    planned = pin(_inputs(), VIRTUAL)
 
     assert not isinstance(planned, Gap)
     assert render(planned) == S04_MANIFEST
@@ -315,7 +315,7 @@ def test_cd_pins_each_host_to_the_digest_for_its_own_architecture() -> None:
         profile=_profile("waffle-xycar-amd64"),
     )
 
-    planned = pin(inputs)
+    planned = pin(inputs, VIRTUAL)
 
     assert not isinstance(planned, Gap)
     assert {item.service_id: item.digest for item in planned} == {
@@ -785,7 +785,7 @@ def test_cd_assembles_a_result_from_judged_pods_that_matches_the_schema() -> Non
             for service_id in PLACED
         }
     )
-    planned = pin(inputs)
+    planned = pin(inputs, VIRTUAL)
     assert not isinstance(planned, Gap)
     pods: list[dict[str, Any]] = [
         _running("fixture-localization"),
@@ -795,7 +795,9 @@ def test_cd_assembles_a_result_from_judged_pods_that_matches_the_schema() -> Non
     ]
     pods[2]["spec"]["nodeName"] = "orin"
 
-    result = deployment_result(inputs, judge(planned, _pods(*pods)), render(planned))
+    result = deployment_result(
+        inputs, VIRTUAL, judge(planned, _pods(*pods)), render(planned)
+    )
 
     assert result.domain_outcome == "failed"
     assert [item.status for item in result.placements] == [

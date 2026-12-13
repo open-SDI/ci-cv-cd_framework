@@ -1,9 +1,10 @@
-"""CD's decisions that need no cluster: gaps, rendering, and the pass rule."""
+"""CD's decisions that need no live cluster: gaps, rendering, and the pass rule."""
 
 from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
@@ -12,6 +13,7 @@ from ruamel.yaml import YAML
 
 from ._domain_contracts import (
     BuiltImageRecord,
+    ClusterKind,
     DeployedPlacement,
     DeploymentResult,
     FailedPlacement,
@@ -40,12 +42,29 @@ if TYPE_CHECKING:
         SourceInputDigest,
     )
 
-CLUSTER_HOSTS = ("burger", "waffle", "orin", "xycar")
 SERVICE_LABEL = "sdi/service"
 HOST_LABEL = "sdi/host"
 YAML_DIRECTIVE = "%YAML 1.1\n---\n"
 
 type Manifest = dict[str, JsonValue]
+
+
+@dataclass(frozen=True)
+class Cluster:
+    kind: ClusterKind
+    server: str
+    kubeconfig: Path
+    hosts: frozenset[str]
+    node_wait_seconds: float = 120
+    settle_seconds: float = 60
+
+
+VIRTUAL = Cluster(
+    "virtual",
+    "https://k3s-xycar:6443",
+    Path("/etc/sdi/k3s/kubeconfig.yaml"),
+    frozenset({"burger", "waffle", "orin", "xycar"}),
+)
 
 
 @dataclass(frozen=True)
@@ -77,11 +96,11 @@ class Gap:
     placements: tuple[UndeployedPlacement, ...]
 
 
-def pin(inputs: CdInputs) -> tuple[Pin, ...] | Gap:
+def pin(inputs: CdInputs, cluster: Cluster) -> tuple[Pin, ...] | Gap:
     """Clear every placement for the cluster, or record why none is deployed."""
     images = {item.service_id: item for item in inputs.image_build.images}
     checked = [
-        _check(item, images.get(item.service_id), inputs.profile)
+        _check(item, images.get(item.service_id), inputs.profile, cluster.hosts)
         for item in inputs.deployment.placements
     ]
     pins = tuple(item for item in checked if isinstance(item, Pin))
@@ -105,6 +124,7 @@ def _check(
     placement: ServicePlacement,
     image: ImageRecord | None,
     profile: TargetExecutionProfile,
+    hosts: frozenset[str],
 ) -> Pin | DeploymentGap:
     if placement.status == "unresolved" or placement.host is None:
         return "unresolved-placement"
@@ -117,7 +137,7 @@ def _check(
     )
     if digest is None:
         return "no-image-for-architecture"
-    if placement.host not in CLUSTER_HOSTS:
+    if placement.host not in hosts:
         return "host-not-in-cluster"
     return Pin(
         placement.service_id,
@@ -397,6 +417,7 @@ def _is_image_id(value: str) -> bool:
 
 def deployment_result(
     inputs: CdInputs,
+    cluster: Cluster,
     placements: Sequence[PlacementRecord],
     manifest: Manifest | None = None,
 ) -> DeploymentResult:
@@ -423,7 +444,7 @@ def deployment_result(
                 item.model_dump(mode="json") for item in inputs.source_inputs
             ],
             "domain_outcome": deployment_outcome(placements),
-            "cluster_kind": "virtual",
+            "cluster_kind": cluster.kind,
             "placements": records,
         }
         | ({} if manifest is None else {"manifest": manifest}),
