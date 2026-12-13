@@ -626,15 +626,22 @@ class NodeIdentity(ContractModel):
     """What the kubelet of a placed host's node reported about its machine.
 
     The machine ID is the OS install's /etc/machine-id, so it follows an SD
-    card between boards. A virtual node reports it empty.
+    card between boards. A virtual node reports it empty. A device node also
+    names its unit, the device inventory's name for the physical machine.
     """
 
     host: Slug
+    unit: Slug | SkipJsonSchema[None] = None
     machine_id: MachineId
     os_image: NonBlank
     kernel_version: NonBlank
     architecture: NonBlank
     kubelet_version: NonBlank
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_explicit_unknowns(cls, data: object) -> object:
+        return reject_explicit_nulls(data, ("unit",))
 
 
 def deployment_outcome(
@@ -656,7 +663,8 @@ class DeploymentResult(ContractModel):
     the pass rule, and succeeded otherwise. The manifest is the Kubernetes
     v1 List CD applied, recorded whenever it reached the cluster. The nodes
     name the machine behind each placed host and are recorded with it; a
-    result stored before CD recorded nodes holds a manifest alone.
+    result stored before CD recorded nodes holds a manifest alone. A device
+    result names the unit and machine ID of every placed host's node.
     """
 
     schema_version: Literal["sdi.deployment-result/v1"]
@@ -708,11 +716,28 @@ class DeploymentResult(ContractModel):
             if set(hosts) != {item.host for item in self.placements}:
                 msg = "nodes name exactly the placed hosts"
                 raise ValueError(msg)
+        self._validate_units()
         outcome = deployment_outcome(self.placements)
         if self.domain_outcome != outcome:
             msg = f"placements make the domain outcome {outcome}"
             raise ValueError(msg)
         return self
+
+    def _validate_units(self) -> None:
+        nodes = self.nodes or []
+        if self.cluster_kind == "virtual":
+            if any(item.unit is not None for item in nodes):
+                msg = "only a device result names units"
+                raise ValueError(msg)
+            return
+        if self.manifest is not None and (
+            self.nodes is None
+            or any(item.unit is None or not item.machine_id for item in nodes)
+        ):
+            msg = "a device result names the unit and machine ID of every placed host"
+            raise ValueError(msg)
+        _require_unique([item.unit or "" for item in nodes], "node unit")
+        _require_unique([item.machine_id for item in nodes], "node machine_id")
 
 
 class EvidenceDescription(ContractModel):

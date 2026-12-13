@@ -468,6 +468,49 @@ CD adapter dials the device cluster at `https://k3s-orin:6443` exactly when
 `/run/secrets/cd-device-kubeconfig` exists, and the virtual cluster otherwise.
 Without the key, the stack and its rendered Compose configuration are unchanged.
 
+A device stack also needs the device inventory, which names the physical units.
+Set `JENKINS_CD_DEVICE_INVENTORY_FILE` to a YAML file beside the device stack's
+`controller.env`, for example `/home/operator/sdi-cd-device/device-inventory.yaml`.
+It passes the same secret-file check as the kubeconfig. Stack validation,
+`setup`, and `run-stage` fail when one of the two keys is set without the other.
+The override mounts the inventory into `cd` as the secret `cd-device-inventory`,
+at `/run/secrets/cd-device-inventory`.
+
+The inventory maps each unit name to the `host` it serves as and its
+`machine_id`, the 32 lowercase hex characters of its `/etc/machine-id`. Quote
+each machine ID so YAML reads it as text. No two units share a host or a machine
+ID. Start from `deployment/jenkins/config/device-inventory.example.yaml`:
+
+```yaml
+orin-agx-01:
+  host: orin
+  machine_id: "0123456789abcdef0123456789abcdef"
+pi5-01:
+  host: waffle
+  machine_id: "11111111111111111111111111111111"
+pi5-02:
+  host: burger
+  machine_id: "22222222222222222222222222222222"
+```
+
+Fill it in by hand after the nodes join the cluster. On the Orin, run
+`sudo k3s kubectl get nodes -o custom-columns=NAME:.metadata.name,MACHINE:.status.nodeInfo.machineID`,
+or read `/etc/machine-id` on each unit.
+
+On a device cluster, CD checks each placed host's node against the inventory
+after the nodes are Ready and before it creates the namespace. It records the
+inventory's sha256 as the diagnostic fact `inventory_sha256`. It stops with
+`node-identity-mismatch`, and writes no result, when a placed host's node:
+
+- reports a machine ID that no unit has, that is malformed, or that belongs to
+  a unit on another host;
+- reports an architecture other than the profile host's;
+- shares its machine ID with another node; or
+- shares its `sdi/host` label with another node.
+
+A diagnostic line names each node and what it reported. A device result records
+each placed host's unit and machine ID in its `nodes` entries.
+
 A device stack is set up and built, but never started. `start`,
 `start-controller`, `register-runner`, `reconcile-agent`, and `resume` refuse it,
 so a GitHub-dispatched pipeline can never reach the robots. Run CD on it with

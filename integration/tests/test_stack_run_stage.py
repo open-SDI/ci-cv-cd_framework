@@ -36,6 +36,9 @@ RUN_STAGE = (
 )
 RUN_CD = ("run-stage", "cd", *RUN_STAGE[2:])
 DEVICE_OVERRIDE = "compose.device.yaml"
+DEVICE_INVENTORY = (
+    REPOSITORY_ROOT / "deployment/jenkins/config/device-inventory.example.yaml"
+)
 
 FAKE_DOCKER = r"""#!/bin/sh
 case "$*" in
@@ -172,16 +175,27 @@ class _Checkout:
             f"JENKINS_CD_AGENT_SECRET_FILE={secrets['cd']}\n"
         )
         self.kubeconfig = state / "orin-kubeconfig"
+        self.inventory = state / "device-inventory.yaml"
         tree = _git(self.repository, "rev-parse", "HEAD^{tree}")
         (state / "build-stamp").write_text(
             "\n".join([tree, *(f"sha256:1-{image}" for image in AGENT_IMAGES)]) + "\n"
         )
 
-    def make_device(self, mode: int = 0o600) -> None:
+    def make_device(
+        self, mode: int = 0o600, *, inventory: bool = True, inventory_mode: int = 0o600
+    ) -> None:
         self.kubeconfig.write_text("apiVersion: v1\nkind: Config\n")
         self.kubeconfig.chmod(mode)
         with self.config.open("a") as config:
             config.write(f"JENKINS_CD_DEVICE_KUBECONFIG_FILE={self.kubeconfig}\n")
+        if inventory:
+            self.add_inventory(inventory_mode)
+
+    def add_inventory(self, mode: int = 0o600) -> None:
+        self.inventory.write_bytes(DEVICE_INVENTORY.read_bytes())
+        self.inventory.chmod(mode)
+        with self.config.open("a") as config:
+            config.write(f"JENKINS_CD_DEVICE_INVENTORY_FILE={self.inventory}\n")
 
     def command(
         self, *arguments: str, checkout: Path | None = None
@@ -427,6 +441,49 @@ def test_a_device_stack_is_never_started(
 def test_refuses_a_device_kubeconfig_readable_by_others(tmp_path: Path) -> None:
     checkout = _Checkout(tmp_path)
     checkout.make_device(mode=0o644)
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_CD)
+
+    assert "must not be accessible by group or other users" in _refused(
+        completed, checkout
+    )
+    assert not checkout.namespace_checks()
+
+
+@pytest.mark.parametrize(
+    "action", [("validate",), ("setup",), RUN_CD], ids=lambda action: action[0]
+)
+def test_a_device_stack_without_an_inventory_is_refused(
+    tmp_path: Path, action: tuple[str, ...]
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device(inventory=False)
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *action)
+
+    assert completed.stderr == (
+        "stack: a device stack sets JENKINS_CD_DEVICE_INVENTORY_FILE as well as"
+        " JENKINS_CD_DEVICE_KUBECONFIG_FILE; see"
+        " deployment/jenkins/config/device-inventory.example.yaml\n"
+    )
+    assert _refused(completed, checkout) == completed.stderr
+    assert checkout.calls() == []
+
+
+def test_an_inventory_without_a_device_kubeconfig_is_refused(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.add_inventory()
+
+    completed = checkout.run("--project-name", PROJECT, *RUN_STAGE)
+
+    assert "JENKINS_CD_DEVICE_INVENTORY_FILE applies only to a device stack" in (
+        _refused(completed, checkout)
+    )
+
+
+def test_refuses_a_device_inventory_readable_by_others(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device(inventory_mode=0o644)
 
     completed = checkout.run("--project-name", "sdi-cd-device", *RUN_CD)
 
