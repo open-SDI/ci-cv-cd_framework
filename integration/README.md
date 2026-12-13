@@ -120,6 +120,19 @@ generator's name and settings, and the shared discovery settings. The committed
 a product choice. Discovery still embeds with OpenAI, so a qwen run also needs
 `OPENAI_API_KEY`.
 
+`execute-stage --frozen-inputs DIR` runs a Stage without the Stages that
+produce its other inputs. `DIR` is a repository directory read at the resolved
+commit. It fills each granted Stage-produced slot from the file the slot
+registry names: `composition-blueprint.json`, `deployment-schema.json`, or
+`image-build-result.json`. The runtime reads only the files the Stage is
+granted, so an image-build run ignores `image-build-result.json`. Each file
+passes the same contract validation and sensitive-material check as an accepted
+Stage output. Its `evidence_basis` is the input's producer mode, and it has no
+producer outcome, so an implemented Stage runs on a hand-written `fixture`
+blueprint. A missing granted file stops the run, and composition, which is
+granted no Stage-produced slot, rejects the flag. The target profile still comes
+from the run request.
+
 The adapter process exposes only:
 
 ```sh
