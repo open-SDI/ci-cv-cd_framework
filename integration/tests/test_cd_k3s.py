@@ -208,7 +208,7 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
     assert run.response.execution_conclusion == "succeeded"
     evidence = run.evidence
     assert evidence is not None
-    assert (evidence.domain_outcome, evidence.cluster_kind) == ("succeeded", "stand_in")
+    assert (evidence.domain_outcome, evidence.cluster_kind) == ("succeeded", "virtual")
     observed = {
         item["metadata"]["labels"]["sdi/service"]: item
         for item in (observer.pods or {"items": []})["items"]

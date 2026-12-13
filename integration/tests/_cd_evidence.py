@@ -82,7 +82,7 @@ def result(
         "profile_id": "waffle-jetson-arm64",
         "source_inputs": [{"slot": slot, "sha256": "0" * 64} for slot in CD_SLOTS],
         "domain_outcome": domain_outcome,
-        "cluster_kind": "stand_in",
+        "cluster_kind": "virtual",
         "placements": placements,
     } | ({} if manifest is None else {"manifest": manifest})
 
