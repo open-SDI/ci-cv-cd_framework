@@ -27,11 +27,16 @@ from sdi_pipeline_integration._cd_adapter import (
     WORK_LIMIT_DETAIL,
     deploy,
 )
-from sdi_pipeline_integration._cd_deployment import VIRTUAL, Cluster, manifest_yaml
+from sdi_pipeline_integration._cd_deployment import (
+    DEVICE,
+    VIRTUAL,
+    Cluster,
+    manifest_yaml,
+)
 from sdi_pipeline_integration._domain_contracts import FailedPlacement
 from sdi_pipeline_integration._stage_registry import STAGES
 
-from ._cd_stage import CdStage, built
+from ._cd_stage import CdRun, CdStage, built
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -275,6 +280,54 @@ def test_cd_a_placement_gap_is_not_evaluated_without_calling_kubectl(
         (item.service_id, getattr(item, "reason", None))
         for item in run.evidence.placements
     ] == [("cd-waffle", "no-image-for-architecture"), ("cd-xycar", "blocked")]
+
+
+def _gaps(run: CdRun) -> list[tuple[str, str | None]]:
+    assert run.evidence is not None
+    return [
+        (item.service_id, getattr(item, "reason", None))
+        for item in run.evidence.placements
+    ]
+
+
+def test_cd_a_mounted_device_kubeconfig_selects_the_device_cluster(
+    tmp_path: Path, fake: _FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kubeconfig = tmp_path / "cd-device-kubeconfig"
+    kubeconfig.write_text("apiVersion: v1\n")
+    monkeypatch.setattr(_cd_adapter, "DEVICE", replace(DEVICE, kubeconfig=kubeconfig))
+
+    run = _stage(tmp_path).run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is not None
+    assert run.evidence.cluster_kind == "device"
+    assert "cluster_kind: device" in run.diagnostic.splitlines()
+    assert _gaps(run) == [("cd-waffle", "blocked"), ("cd-xycar", "host-not-in-cluster")]
+
+
+def test_cd_without_a_device_kubeconfig_the_virtual_cluster_is_used(
+    tmp_path: Path, fake: _FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    absent = replace(DEVICE, kubeconfig=tmp_path / "cd-device-kubeconfig")
+    monkeypatch.setattr(_cd_adapter, "DEVICE", absent)
+    stage = CdStage(tmp_path / "stage", str(uuid.uuid4()))
+    stage.write(
+        PLACED,
+        [built(service_id, {"amd64": AMD64}) for service_id in PLACED],
+        profile="waffle-xycar-amd64",
+    )
+
+    run = stage.run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is not None
+    assert run.evidence.cluster_kind == "virtual"
+    assert "cluster_kind: virtual" in run.diagnostic.splitlines()
+    assert _gaps(run) == [
+        ("cd-waffle", "no-image-for-architecture"),
+        ("cd-xycar", "blocked"),
+    ]
 
 
 def test_cd_hosts_without_a_ready_node_fail_execution_without_evidence(

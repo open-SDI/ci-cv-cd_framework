@@ -9,7 +9,6 @@ import tempfile
 import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -18,6 +17,7 @@ from pydantic.alias_generators import to_camel
 
 from ._adapter_kit import SUCCEEDED, Outcome, Verdict, serve
 from ._cd_deployment import (
+    DEVICE,
     HOST_LABEL,
     SERVICE_LABEL,
     VIRTUAL,
@@ -199,6 +199,7 @@ class _Events(_Kubernetes):
 
 def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
     diagnostic = invocation.diagnostic
+    diagnostic.fact("cluster_kind", cluster.kind)
     inputs = _read(invocation)
     pins = pin(inputs, cluster)
     if isinstance(pins, Gap):
@@ -479,4 +480,9 @@ def _outcome(result: DeploymentResult) -> Outcome | Succeeded:
             )
 
 
-main = serve("cd", partial(deploy, cluster=VIRTUAL))
+def chosen_cluster() -> Cluster:
+    """Dial the device cluster exactly when the stack mounts its kubeconfig."""
+    return DEVICE if DEVICE.kubeconfig.is_file() else VIRTUAL
+
+
+main = serve("cd", lambda invocation: deploy(invocation, cluster=chosen_cluster()))
