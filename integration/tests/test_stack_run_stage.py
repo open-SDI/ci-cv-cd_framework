@@ -491,3 +491,31 @@ def test_fails_when_the_result_names_another_cluster_kind(
         f"stack: the CD result's cluster_kind is {result_kind},"
         f" but this is a {stack_kind} stack; evidence in {evidence}\n"
     )
+
+
+def test_a_cd_attempt_without_a_result_leaves_the_kind_unchecked(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_CD)
+
+    assert completed.returncode == 0, completed.stderr
+    assert (
+        "run-stage: the CD attempt wrote no deployment result,"
+        " so its cluster_kind is unchecked\n"
+    ) in completed.stdout
+
+
+def test_a_device_stack_checks_no_namespaces_for_other_stages(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run("--project-name", "sdi-cd-device", *RUN_STAGE)
+
+    assert completed.returncode == 0, completed.stderr
+    assert not checkout.namespace_checks()
+    assert len(checkout.stage_runs()) == 1

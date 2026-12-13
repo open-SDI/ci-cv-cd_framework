@@ -461,8 +461,8 @@ other secret files: absolute, outside the checkout, owned by the operator, and
 mode `0600`. Copy it again after the Orin is reinstalled or its client
 certificate rotates.
 
-When the key is set, every `bin/stack` action layers `compose.device.yaml` onto
-`compose.yaml`. The override mounts the file into `cd` as the secret
+When the key is set, every `bin/stack` action that reads `controller.env`
+layers `compose.device.yaml` onto `compose.yaml`. The override mounts the file into `cd` as the secret
 `cd-device-kubeconfig`, and maps `k3s-orin` to `192.168.77.2` in `cd` only. The
 CD adapter dials the device cluster at `https://k3s-orin:6443` exactly when
 `/run/secrets/cd-device-kubeconfig` exists, and the virtual cluster otherwise.
