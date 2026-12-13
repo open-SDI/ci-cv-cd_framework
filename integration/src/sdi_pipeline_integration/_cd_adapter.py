@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -54,6 +56,9 @@ TEARDOWN_MARGIN_SECONDS = 2 * KUBECTL_TIMEOUT_SECONDS + EVIDENCE_SECONDS
 POLL_SECONDS = 2
 STARTING = frozenset({"", "ContainerCreating", "PodInitializing"})
 WORK_LIMIT_DETAIL = "the work limit ran out before the settle window ended"
+PULLED = re.compile(r'Successfully pulled image "[^"]*" in (\S+)')
+PRESENT = 'Container image "'
+UNDATED = datetime.max.replace(tzinfo=UTC)
 
 NODES_NOT_READY = Outcome(
     "nodes-not-ready",
@@ -138,6 +143,7 @@ class _Kubernetes(BaseModel):
 
 
 class _Metadata(_Kubernetes):
+    name: str = ""
     labels: dict[str, str] = {}
 
 
@@ -172,6 +178,23 @@ class _Object(_Kubernetes):
 
 class _List(_Kubernetes):
     items: list[_Object]
+
+
+class _InvolvedObject(_Kubernetes):
+    kind: str = ""
+    name: str = ""
+
+
+class _Event(_Kubernetes):
+    involved_object: _InvolvedObject
+    reason: str = ""
+    message: str = ""
+    first_timestamp: datetime | None = None
+    event_time: datetime | None = None
+
+
+class _Events(_Kubernetes):
+    items: list[_Event]
 
 
 def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
@@ -210,7 +233,9 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
             if held:
                 time.sleep(cluster.settle_seconds)
                 diagnostic.line(f"settled for {cluster.settle_seconds:g} s")
-            records = judge(pins, ending("get", "pods", "-n", namespace, "-o", "json"))
+            pods = ending("get", "pods", "-n", namespace, "-o", "json")
+            records = judge(pins, pods)
+            _report_pulls(kubectl, namespace, pins, pods, diagnostic)
             if starting:
                 diagnostic.line(
                     "the work limit ran out in the wait for Running pods: "
@@ -339,6 +364,63 @@ def _settled(pod: _Object) -> bool:
         item.state.waiting is not None and item.state.waiting.reason not in STARTING
         for item in status.container_statuses
     )
+
+
+def _report_pulls(
+    kubectl: Kubectl,
+    namespace: str,
+    pins: Sequence[Pin],
+    pods: bytes,
+    diagnostic: Diagnostic,
+) -> None:
+    """Read the events within the pre-margin deadline, so teardown keeps its time."""
+    services = [item.service_id for item in pins]
+    try:
+        lines = pull_lines(
+            services, pods, kubectl("get", "events", "-n", namespace, "-o", "json")
+        )
+    except KubectlError as error:
+        diagnostic.line(f"no pull lines: {error}")
+        return
+    except ValidationError:
+        diagnostic.line("no pull lines: kubectl get events printed no event list")
+        return
+    for line in lines:
+        diagnostic.line(line)
+
+
+def pull_lines(services: Sequence[str], pods: bytes, events: bytes) -> list[str]:
+    """Describe each service's first image pull from its pods' Pulled events."""
+    pod_service = {
+        pod.metadata.name: pod.metadata.labels.get(SERVICE_LABEL, "")
+        for pod in _List.model_validate_json(pods).items
+    }
+    first: dict[str, _Event] = {}
+    for event in _Events.model_validate_json(events).items:
+        service = pod_service.get(event.involved_object.name)
+        if (
+            service is None
+            or event.involved_object.kind != "Pod"
+            or event.reason != "Pulled"
+            or not (PULLED.match(event.message) or event.message.startswith(PRESENT))
+        ):
+            continue
+        earlier = first.get(service)
+        if earlier is None or _when(event) < _when(earlier):
+            first[service] = event
+    return [f"{service}: {_pull(first.get(service))}" for service in services]
+
+
+def _when(event: _Event) -> datetime:
+    """Kubelet dates an event by firstTimestamp; events.k8s.io dates it by eventTime."""
+    return event.first_timestamp or event.event_time or UNDATED
+
+
+def _pull(event: _Event | None) -> str:
+    if event is None:
+        return "no pull event recorded"
+    pulled = PULLED.match(event.message)
+    return f"pulled in {pulled[1]}" if pulled else "image already present"
 
 
 def _delete(kubectl: Kubectl, namespace: str, diagnostic: Diagnostic) -> None:

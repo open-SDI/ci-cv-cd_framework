@@ -7,6 +7,7 @@ and applied YAML under its temporary directory.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -16,6 +17,7 @@ import uuid
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Self, cast
+from urllib.parse import urljoin
 
 import pytest
 import requests
@@ -61,6 +63,11 @@ INDEX_TYPES = (
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
 )
+MANIFEST_TYPES = (
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+)
+GO_DURATION = r"(\d+(\.\d+)?(ns|us|\u00b5s|ms|s|m|h))+"
 ARCHITECTURES = {"waffle": "arm64", "xycar": "amd64"}
 NAMESPACE_GONE_SECONDS = 180
 
@@ -101,6 +108,45 @@ def _push(
     }
     assert platforms == {name: f"sha256:{digest}" for name, digest in source[1].items()}
     return platforms
+
+
+def _push_unpulled(cluster: SessionCluster, service_id: str) -> str:
+    """Give the amd64 pause image a config no node holds, so its first pull is cold."""
+    amd64 = _push(cluster, service_id, RUNS_UNTIL_STOPPED)["amd64"]
+    repository = f"{cluster.registry_url}/v2/sdi/{service_id}"
+    read = requests.get(
+        f"{repository}/manifests/{amd64}",
+        headers={"Accept": ", ".join(MANIFEST_TYPES)},
+        timeout=30,
+    )
+    read.raise_for_status()
+    manifest = read.json()
+    config = requests.get(
+        f"{repository}/blobs/{manifest['config']['digest']}", timeout=30
+    )
+    config.raise_for_status()
+    image = config.json()
+    image.setdefault("config", {})["Labels"] = {"sdi.k3s.run": str(uuid.uuid4())}
+    blob = json.dumps(image).encode()
+    blob_digest = f"sha256:{hashlib.sha256(blob).hexdigest()}"
+    upload = requests.post(f"{repository}/blobs/uploads/", timeout=30)
+    upload.raise_for_status()
+    requests.put(
+        urljoin(f"{cluster.registry_url}/", upload.headers["Location"]),
+        params={"digest": blob_digest},
+        data=blob,
+        headers={"Content-Type": "application/octet-stream"},
+        timeout=30,
+    ).raise_for_status()
+    manifest["config"] |= {"digest": blob_digest, "size": len(blob)}
+    body = json.dumps(manifest).encode()
+    requests.put(
+        f"{repository}/manifests/unpulled",
+        data=body,
+        headers={"Content-Type": read.headers["Content-Type"]},
+        timeout=30,
+    ).raise_for_status()
+    return f"sha256:{hashlib.sha256(body).hexdigest()}"
 
 
 def _adapter(cluster: SessionCluster, **timing: float) -> DomainAdapter:
@@ -257,6 +303,34 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
     _assert_namespace_gone(cluster, stage.namespace)
 
 
+def test_cd_a_repeat_run_finds_the_image_its_cold_run_pulled(
+    cluster: SessionCluster, tmp_path: Path
+) -> None:
+    service_id = "k3s-pull"
+    digest = _push_unpulled(cluster, service_id)
+    diagnostics: list[str] = []
+    for name in ("cold", "warm"):
+        stage = CdStage(tmp_path / name, str(uuid.uuid4()))
+        stage.write(
+            {service_id: "xycar"},
+            [built(service_id, {"amd64": digest})],
+            profile="waffle-xycar-amd64",
+        )
+        run = stage.run(_adapter(cluster, settle_seconds=5))
+        assert run.evidence is not None
+        assert run.evidence.domain_outcome == "succeeded", run.diagnostic
+        _assert_namespace_gone(cluster, stage.namespace)
+        diagnostics.append(run.diagnostic)
+    cold, warm = diagnostics
+
+    assert re.search(rf"^{service_id}: pulled in {GO_DURATION}$", cold, re.MULTILINE), (
+        cold
+    )
+    assert re.search(rf"^{service_id}: image already present$", warm, re.MULTILINE), (
+        warm
+    )
+
+
 def test_cd_a_bad_digest_fails_with_an_image_pull_detail(
     cluster: SessionCluster, tmp_path: Path
 ) -> None:
@@ -277,6 +351,7 @@ def test_cd_a_bad_digest_fails_with_an_image_pull_detail(
     assert isinstance(record, FailedPlacement)
     assert re.search(r"ImagePullBackOff|ErrImagePull", record.detail), record.detail
     assert record.k8s_reason in {"ErrImagePull", "ImagePullBackOff"}, record
+    assert "k3s-bad-digest: no pull event recorded\n" in run.diagnostic
     _assert_detail_is_clean(record.detail)
     _assert_namespace_gone(cluster, stage.namespace)
 

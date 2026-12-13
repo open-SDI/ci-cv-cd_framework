@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import replace
 from functools import partial
+from operator import methodcaller
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -51,10 +52,11 @@ call["stdin"] = sys.stdin.read()
 with (state / "calls.jsonl").open("a") as log:
     log.write(json.dumps(call) + "\\n")
 verb = arguments[7]
-if (state / f"{{verb}}.fails").exists():
-    sys.stderr.write((state / f"{{verb}}.fails").read_text())
-    sys.exit(1)
-kinds = [kind for kind in ("nodes", "pods") if kind in arguments]
+kinds = [kind for kind in ("nodes", "pods", "events") if kind in arguments]
+for name in [verb, *kinds]:
+    if (state / f"{{name}}.fails").exists():
+        sys.stderr.write((state / f"{{name}}.fails").read_text())
+        sys.exit(1)
 for name in [verb, *kinds]:
     count = state / f"{{name}}.count"
     calls = int(count.read_text()) + 1 if count.exists() else 1
@@ -85,7 +87,10 @@ def _pods(waiting: Mapping[str, str] | None = None) -> dict[str, Any]:
     return {
         "items": [
             {
-                "metadata": {"labels": {"sdi/service": service_id}},
+                "metadata": {
+                    "name": f"{service_id}-pod",
+                    "labels": {"sdi/service": service_id},
+                },
                 "spec": {"nodeName": host},
                 "status": _waiting(waiting[service_id])
                 if service_id in waiting
@@ -133,16 +138,16 @@ class _FakeCluster:
         binary.write_text(FAKE_KUBECTL.format(python=sys.executable, state=str(root)))
         binary.chmod(0o755)
         monkeypatch.setenv("PATH", f"{binary.parent}:/usr/bin:/bin")
-        self.answer(nodes=_nodes(VIRTUAL.hosts), pods=_pods())
+        self.answer(nodes=_nodes(VIRTUAL.hosts), pods=_pods(), events={"items": []})
 
     def answer(self, **replies: dict[str, Any]) -> None:
         for kind, reply in replies.items():
             (self.root / f"{kind}.json").write_text(json.dumps(reply))
 
     def refuse(
-        self, verb: str, stderr: str = "error: the fake cluster refused"
+        self, name: str, stderr: str = "error: the fake cluster refused"
     ) -> None:
-        (self.root / f"{verb}.fails").write_text(f"{stderr}\n")
+        (self.root / f"{name}.fails").write_text(f"{stderr}\n")
 
     def slow(self, name: str, seconds: float, *, from_call: int = 1) -> None:
         (self.root / f"{name}.slow").write_text(f"{seconds} {from_call}")
@@ -185,13 +190,14 @@ def test_cd_every_kubectl_call_names_the_cluster_and_a_cache_directory(
     assert run.evidence is not None
     assert run.evidence.domain_outcome == "succeeded"
     calls = fake.calls()
-    assert [call["argv"][7] for call in calls] == [
-        "get",
-        "create",
-        "apply",
-        "get",
-        "get",
-        "delete",
+    assert [call["argv"][7:9] for call in calls] == [
+        ["get", "nodes"],
+        ["create", "namespace"],
+        ["apply", "-n"],
+        ["get", "pods"],
+        ["get", "pods"],
+        ["get", "events"],
+        ["delete", "namespace"],
     ]
     for call in calls:
         argv = call["argv"]
@@ -472,6 +478,7 @@ def test_cd_a_poll_the_work_limit_cuts_off_keeps_the_last_observation(
     assert "the work limit ran out in the wait for Running pods: cd-xycar" in (
         run.diagnostic
     )
+    assert "no pull lines: kubectl get: no time left to run it" in run.diagnostic
     assert [call["argv"][7] for call in fake.calls()] == [
         "get",
         "create",
@@ -564,3 +571,86 @@ def test_cd_the_minimum_work_limit_fits_the_longest_node_wait_and_two_calls() ->
         + VIRTUAL.node_wait_seconds
         + 2 * KUBECTL_TIMEOUT_SECONDS
     )
+
+
+def _pulled(service_id: str, message: str) -> dict[str, Any]:
+    return {
+        "involvedObject": {"kind": "Pod", "name": f"{service_id}-pod"},
+        "reason": "Pulled",
+        "message": message,
+        "firstTimestamp": "2026-12-13T11:09:47Z",
+    }
+
+
+def test_cd_the_diagnostic_names_each_placements_pull(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(
+        events={
+            "items": [
+                _pulled(
+                    "cd-waffle",
+                    'Successfully pulled image "registry:5000/sdi/cd-waffle@'
+                    f'{ARM64}" in 1m2.5s (1m2.5s including waiting).',
+                ),
+                _pulled(
+                    "cd-xycar",
+                    'Container image "registry:5000/sdi/cd-xycar@'
+                    f'{AMD64}" already present on machine',
+                ),
+            ]
+        }
+    )
+    stage = _stage(tmp_path)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert "cd-waffle: pulled in 1m2.5s\ncd-xycar: image already present\n" in (
+        run.diagnostic
+    )
+
+
+@pytest.mark.parametrize(
+    ("fail", "line"),
+    [
+        (
+            methodcaller("refuse", "events"),
+            "no pull lines: error: the fake cluster refused",
+        ),
+        (
+            methodcaller("slow", "events", 13),
+            "no pull lines: kubectl get did not answer within 4 s",
+        ),
+        (
+            methodcaller("answer", events={"kind": "Status"}),
+            "no pull lines: kubectl get events printed no event list",
+        ),
+    ],
+    ids=["refused", "silent", "no-event-list"],
+)
+def test_cd_a_failed_events_read_is_no_cluster_error_and_keeps_the_teardown(
+    tmp_path: Path,
+    fake: _FakeCluster,
+    monkeypatch: pytest.MonkeyPatch,
+    fail: methodcaller,
+    line: str,
+) -> None:
+    monkeypatch.setattr(_cd_adapter, "KUBECTL_TIMEOUT_SECONDS", 4)
+    monkeypatch.setattr(_cd_adapter, "TEARDOWN_MARGIN_SECONDS", 12)
+    fail(fake)
+    stage = _stage(tmp_path, work_limit_seconds=12 + 10)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert run.response.execution_conclusion == "succeeded"
+    assert run.evidence is not None
+    assert run.evidence.domain_outcome == "succeeded"
+    assert f"{line}\n" in run.diagnostic
+    assert [call["argv"][7:9] for call in fake.calls()][-2:] == [
+        ["get", "events"],
+        ["delete", "namespace"],
+    ]
