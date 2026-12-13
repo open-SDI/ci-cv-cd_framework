@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tarfile
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,10 +33,7 @@ REGISTRY = (
     "docker.io/library/registry:3.1.2@sha256:"
     "ddf754342cfc8acc51a56d5d0ab6af06826461864460636d8bd5c546dab2a7b8"
 )
-BUSYBOX = (
-    "docker.io/library/busybox@sha256:"
-    "bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e"
-)
+PARTS = "sdi/frozen-parts"
 MULTI = "sdi/frozen-multi"
 SINGLE = "sdi/frozen-single"
 TAG = "s-04-tc-03-c-05-image-build-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -51,12 +50,16 @@ def _docker(*arguments: str) -> str:
     return completed.stdout.strip()
 
 
-def _crane(registry: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+def _crane(
+    registry: str, *arguments: str, layers: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    mount = [f"--volume={layers}:/layers:ro"] if layers else []
     return _run(
         "docker",
         "run",
         "--rm",
         f"--network=container:{registry}",
+        *mount,
         CRANE,
         *arguments,
         "--insecure",
@@ -96,6 +99,7 @@ class _Host:
         for _ in range(30):
             if _crane(container, "catalog", "localhost:5000").returncode == 0:
                 return container
+            time.sleep(0.5)
         pytest.fail(f"{container} did not answer")
 
     def pipeline_registry(self) -> str:
@@ -139,23 +143,42 @@ def _platform_digests(registry: str, reference: str) -> dict[str, str]:
     }
 
 
-def _fill(registry: str) -> tuple[_Pin, _Pin]:
-    _docker("network", "connect", "bridge", registry)
-    try:
-        platforms = _platform_digests(registry, BUSYBOX)
-        index = BUSYBOX.rsplit("@", 1)[1]
-        amd64 = platforms["amd64"]
-        for source, repository in (
-            (BUSYBOX, MULTI),
-            (f"{BUSYBOX.rsplit('@', 1)[0]}@{amd64}", SINGLE),
-        ):
-            completed = _crane(
-                registry, "copy", source, f"localhost:5000/{repository}:{TAG}"
-            )
-            assert completed.returncode == 0, completed.stderr
-    finally:
-        _docker("network", "disconnect", "bridge", registry)
-    return _Pin(MULTI, index, platforms), _Pin(SINGLE, amd64, {"amd64": amd64})
+def _crane_ok(registry: str, *arguments: str, layers: Path | None = None) -> str:
+    completed = _crane(registry, *arguments, layers=layers)
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout.strip()
+
+
+def _fill(registry: str, layers: Path) -> tuple[_Pin, _Pin]:
+    layers.mkdir()
+    parts: list[str] = []
+    for architecture in ("amd64", "arm64"):
+        content = layers / architecture
+        content.write_text(f"{architecture}\n")
+        with tarfile.open(layers / f"{architecture}.tar", "w") as layer:
+            layer.add(content, arcname="architecture")
+        part = f"localhost:5000/{PARTS}:{architecture}"
+        _crane_ok(
+            registry,
+            "append",
+            "-f",
+            f"/layers/{architecture}.tar",
+            "-t",
+            part,
+            layers=layers,
+        )
+        _crane_ok(registry, "mutate", part, "--set-platform", f"linux/{architecture}")
+        parts.append(f"{part.rsplit(':', 1)[0]}@{_crane_ok(registry, 'digest', part)}")
+    multi = f"localhost:5000/{MULTI}:{TAG}"
+    _crane_ok(registry, "index", "append", "-m", parts[0], "-m", parts[1], "-t", multi)
+    _crane_ok(registry, "copy", parts[0], f"localhost:5000/{SINGLE}:{TAG}")
+    platforms = _platform_digests(registry, multi)
+    assert set(platforms) == {"amd64", "arm64"}, platforms
+    amd64 = platforms["amd64"]
+    return (
+        _Pin(MULTI, _crane_ok(registry, "digest", multi), platforms),
+        _Pin(SINGLE, amd64, {"amd64": amd64}),
+    )
 
 
 def _result(directory: Path, *pins: _Pin) -> Path:
@@ -194,7 +217,7 @@ def _assert_holds(registry: str, *pins: _Pin) -> None:
 @pytest.mark.slow
 def test_export_and_seed_round_trip_pinned_images(host: _Host) -> None:
     pipeline = host.pipeline_registry()
-    pins = _fill(pipeline)
+    pins = _fill(pipeline, host.root / "layers")
     result = _result(host.root, *pins)
     archive = host.root / "archive" / "s-04-cd-c-05"
 
