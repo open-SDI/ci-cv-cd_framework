@@ -11,7 +11,8 @@ in a case or payload stays hand-authored.
 It also pins the hand-written composition in a frozen inputs directory to the
 inputs a real run receives: the service repository and the committed
 composition config. A changed service invalidates those pins, so they are
-written right before the run that uses them and never freshness-checked.
+written right before the run that uses them and never freshness-checked. A
+directory that already holds its frozen Image-build result is refused.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from ._stage_contracts import (
     FixtureInputMatch,
     FixtureOutput,
 )
-from ._stage_registry import EXPECTED_STAGE_INPUT_SLOTS
+from ._stage_registry import EXPECTED_STAGE_INPUT_SLOTS, SLOT_BY_NAME
 from ._stage_runtime import (
     OUTPUT_MODELS,
     composition_settings_source,
@@ -89,6 +90,7 @@ CASE_RUN_REQUESTS: dict[str, str] = {
 }
 STAGE_ORDER = tuple(EXPECTED_STAGE_INPUT_SLOTS)
 FROZEN_COMPOSITION = ("composition-blueprint.json", "deployment-schema.json")
+FROZEN_IMAGE_BUILD_RESULT = SLOT_BY_NAME["image_build_result"].file_name
 
 
 def encode_payload(payload: object) -> bytes:
@@ -261,8 +263,15 @@ def pin_frozen_composition(
 ) -> dict[Path, bytes]:
     """Return a frozen composition re-pinned to the inputs a real run receives.
 
-    The image-build result beside it is real evidence and is never rewritten.
+    Once an Image-build result is frozen beside it, that result records the
+    composition's digests, so the composition is never re-pinned.
     """
+    if (directory / FROZEN_IMAGE_BUILD_RESULT).exists():
+        msg = (
+            f"{directory} holds a frozen {FROZEN_IMAGE_BUILD_RESULT}; "
+            "its composition is never re-pinned"
+        )
+        raise InputError(msg)
     committed, profile_basis = _run_inputs(repository, run_request_path)
     available = committed | {
         "service_repository": service_repository_source(

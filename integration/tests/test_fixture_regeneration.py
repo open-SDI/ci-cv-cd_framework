@@ -156,6 +156,7 @@ def test_pin_frozen_pins_the_composition_to_a_real_runs_inputs(
 ) -> None:
     frozen = tmp_path / "c-05"
     shutil.copytree(REPOSITORY_ROOT / "runs/s-04/cd/c-05", frozen)
+    (frozen / "image-build-result.json").unlink()
     for path in frozen.glob("*.json"):
         document = json.loads(path.read_text())
         for item in document["source_inputs"]:
@@ -198,3 +199,24 @@ def test_pin_frozen_pins_the_composition_to_a_real_runs_inputs(
     assert {slot: pinned[slot] for slot in committed} == committed
     assert "0" * 64 not in pinned.values()
     assert [item["host"] for item in schema["placements"]] == ["waffle", "orin"]
+
+
+def test_pin_frozen_refuses_a_directory_with_a_frozen_image_build_result(
+    tmp_path: Path,
+) -> None:
+    frozen = tmp_path / "c-05"
+    shutil.copytree(REPOSITORY_ROOT / "runs/s-04/cd/c-05", frozen)
+    before = {path: path.read_bytes() for path in frozen.iterdir()}
+
+    completed = _regenerate(
+        "--repository",
+        str(REPOSITORY_ROOT),
+        "--pin-frozen",
+        str(frozen),
+        "--run-request",
+        "runs/s-04/s-04-tc-03-c-05-fixture.yaml",
+    )
+
+    assert completed.returncode == 2
+    assert "its composition is never re-pinned" in completed.stderr
+    assert {path: path.read_bytes() for path in frozen.iterdir()} == before
