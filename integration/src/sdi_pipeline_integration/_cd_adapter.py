@@ -194,7 +194,7 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
         waited = time.monotonic()
         until = min(deadline, waited + cluster.node_wait_seconds)
         hosts = {item.host for item in pins}
-        if not _nodes_ready(replace(kubectl, deadline=until), hosts):
+        if _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic) is None:
             diagnostic.line(
                 f"no Ready node for every placed host after "
                 f"{round(time.monotonic() - waited)} s"
@@ -262,31 +262,36 @@ def _read(invocation: Invocation) -> CdInputs:
     )
 
 
-def _nodes_ready(kubectl: Kubectl, hosts: set[str]) -> bool:
-    while not hosts <= _ready_hosts(kubectl):
-        if time.monotonic() + POLL_SECONDS > kubectl.deadline:
-            return False
-        time.sleep(POLL_SECONDS)
-    return True
-
-
-def _ready_hosts(kubectl: Kubectl) -> set[str]:
-    """Hosts with a Ready node; a cluster that does not answer has none yet."""
-    try:
-        nodes = _List.model_validate_json(
-            kubectl("get", "nodes", "-l", HOST_LABEL, "-o", "json")
-        ).items
-    except (KubectlError, ValidationError):
-        return set()
-    return {
-        node.metadata.labels[HOST_LABEL]
-        for node in nodes
-        if HOST_LABEL in node.metadata.labels
-        and any(
-            item.type == "Ready" and item.status == "True"
-            for item in node.status.conditions
+def _ready_nodes(
+    kubectl: Kubectl, hosts: set[str], diagnostic: Diagnostic
+) -> tuple[_Object, ...] | None:
+    """Wait for a Ready node on every host; a silent cluster has none yet."""
+    while True:
+        error = ""
+        try:
+            nodes = _List.model_validate_json(
+                kubectl("get", "nodes", "-l", HOST_LABEL, "-o", "json")
+            ).items
+        except KubectlError as caught:
+            nodes, error = [], str(caught)
+        except ValidationError:
+            nodes, error = [], "kubectl get nodes printed no node list"
+        ready = tuple(
+            node
+            for node in nodes
+            if HOST_LABEL in node.metadata.labels
+            and any(
+                item.type == "Ready" and item.status == "True"
+                for item in node.status.conditions
+            )
         )
-    }
+        if hosts <= {node.metadata.labels[HOST_LABEL] for node in ready}:
+            return ready
+        if time.monotonic() + POLL_SECONDS > kubectl.deadline:
+            if error:
+                diagnostic.line(f"the last node read failed: {error}")
+            return None
+        time.sleep(POLL_SECONDS)
 
 
 def _still_starting(
