@@ -37,6 +37,7 @@ if TYPE_CHECKING:
         DeploymentSchema,
         ImageBuildResult,
         ImageRecord,
+        NodeIdentity,
         PlacementRecord,
         ServicePlacement,
         SourceInputDigest,
@@ -80,6 +81,14 @@ class CdInputs:
     deployment: DeploymentSchema
     image_build: ImageBuildResult
     source_inputs: tuple[SourceInputDigest, ...]
+
+
+@dataclass(frozen=True)
+class Evaluated:
+    """What a run that reached the cluster records beside its placements."""
+
+    manifest: Manifest
+    nodes: Sequence[NodeIdentity]
 
 
 @dataclass(frozen=True)
@@ -425,7 +434,7 @@ def deployment_result(
     inputs: CdInputs,
     cluster: Cluster,
     placements: Sequence[PlacementRecord],
-    manifest: Manifest | None = None,
+    evaluated: Evaluated | None = None,
 ) -> DeploymentResult:
     """Assemble the Deployment result; the contract derives and checks its outcome."""
     deployment = inputs.deployment
@@ -453,6 +462,13 @@ def deployment_result(
             "cluster_kind": cluster.kind,
             "placements": records,
         }
-        | ({} if manifest is None else {"manifest": manifest}),
+        | (
+            {}
+            if evaluated is None
+            else {
+                "manifest": evaluated.manifest,
+                "nodes": [item.model_dump(mode="json") for item in evaluated.nodes],
+            }
+        ),
         "deployment-result.json",
     )
