@@ -72,6 +72,10 @@ commands:
     document: deployment/jenkins/README.md
     mode: controlled_fake
     evidence: tests/test_stack_run_stage.py::test_runs_the_stage_with_only_git_and_evidence_mounted
+  - id: device-run-stage
+    document: deployment/jenkins/README.md
+    mode: controlled_fake
+    evidence: tests/test_stack_run_stage.py::test_a_device_stack_checks_namespaces_and_layers_the_override
   - id: pin-frozen
     document: deployment/jenkins/README.md
     mode: automated
