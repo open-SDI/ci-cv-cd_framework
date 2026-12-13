@@ -454,8 +454,11 @@ integration/scripts/regenerate-fixtures --pin-frozen DIR --run-request RUN_REQUE
 The canonical Image-build run's result then joins the directory unchanged,
 after `frozen-images export` has archived its images. From then on the
 directory is final: `--pin-frozen` refuses it, and a CD run reads all three
-files. `runs/s-04/cd/c-05/provenance.md` records where the C-05 files came from
-and how to run CD from them.
+files. Two frozen directories exist. `runs/s-04/cd/c-05/` places
+`nav2-localization` on `waffle`, and `runs/s-04/cd/c-06/` places it on `burger`.
+Both place `nav2-navigation` on `orin`. Each directory's `provenance.md` records
+where its files came from and how to run CD from them. Only C-05 also has a
+`dispatch-local` Fixture chain.
 
 ### Device Stack
 
