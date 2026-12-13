@@ -1,0 +1,107 @@
+{
+  "blueprint_id": "s-04-tc-03-c-06-cd",
+  "combination_id": "C-06",
+  "coverage": [
+    {
+      "requirement_id": "secure-book",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "accept-spoken-request",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "resolve-rendezvous",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "navigate-to-rendezvous",
+      "services": [
+        "nav2-localization",
+        "nav2-navigation"
+      ],
+      "status": "uncertain"
+    },
+    {
+      "requirement_id": "verify-recipient-face",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "transfer-book",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "acknowledge-receipt",
+      "services": [],
+      "status": "missing"
+    },
+    {
+      "requirement_id": "return-to-origin",
+      "services": [
+        "nav2-localization",
+        "nav2-navigation"
+      ],
+      "status": "uncertain"
+    }
+  ],
+  "evidence_basis": "fixture",
+  "profile_basis": "declared",
+  "profile_id": "burger-jetson-arm64",
+  "proposal_id": "hand-written",
+  "requirement_ids": [
+    "secure-book",
+    "accept-spoken-request",
+    "resolve-rendezvous",
+    "navigate-to-rendezvous",
+    "verify-recipient-face",
+    "transfer-book",
+    "acknowledge-receipt",
+    "return-to-origin"
+  ],
+  "scenario_id": "S-04",
+  "schema_version": "sdi.composition-blueprint/v1",
+  "services": [
+    {
+      "basis": "declared",
+      "capability": "localization",
+      "depends_on": [],
+      "service_id": "nav2-localization"
+    },
+    {
+      "basis": "declared",
+      "capability": "navigation",
+      "depends_on": [
+        "nav2-localization"
+      ],
+      "service_id": "nav2-navigation"
+    }
+  ],
+  "source_inputs": [
+    {
+      "sha256": "2af75ef28874f9833b786b26cecf59b4f343276bdfbf4da6e64f166ff0b78e71",
+      "slot": "run_request"
+    },
+    {
+      "sha256": "852e614e8eb9795c775ce61fe55ca507c39a2e40de40be897efe0e6ce1704b55",
+      "slot": "requirements_specification"
+    },
+    {
+      "sha256": "4730759917266258bf34d7c612f7271167a4cda669e22071e1bee494f3d97149",
+      "slot": "target_profile"
+    },
+    {
+      "sha256": "ff6bf3e4d8394cb378776f491b9ff5a959a1b39f69157f21856654ade58baa40",
+      "slot": "service_repository"
+    },
+    {
+      "sha256": "1b311ca6d746ebb4382ee6e8417e13e4f0da45a6ca29568ba75b7e1d15b9aa68",
+      "slot": "composition_settings"
+    }
+  ],
+  "testcase_id": "TC-03"
+}
