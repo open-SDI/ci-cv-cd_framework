@@ -407,6 +407,8 @@ def _identities(
             inventory = load_inventory(cluster.inventory)
         except FileNotFoundError:
             return Mismatch(("the device inventory is not mounted",))
+        except OSError as error:
+            return Mismatch((f"the device inventory: {type(error).__name__}",))
         except InventoryError as error:
             return Mismatch((str(error),))
         diagnostic.fact("inventory_sha256", inventory.sha256)
