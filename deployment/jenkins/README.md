@@ -372,6 +372,42 @@ CD's virtual cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
 - A manual `docker compose down`, or a `stop` that fails partway, can leave the
   nodes' anonymous volumes behind, about 3 GB per cluster.
 
+### Frozen-Image Archive
+
+A frozen-image archive keeps the images that a frozen Image-build result pins
+pullable after the pipeline registry is reset. It is the data directory of a
+throwaway `registry:3.1.2`. Keep it outside the checkout, on the WSL file
+system and not under `/mnt/c`, for example `~/sdi-frozen-images/s-04-cd-c-05/`.
+`bin/frozen-images` reads the pins of an Image-build result with
+`sdi-integration image-pins`:
+
+```sh acceptance=frozen-images
+deployment/jenkins/bin/frozen-images export --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/
+deployment/jenkins/bin/frozen-images seed --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/
+deployment/jenkins/bin/frozen-images seed --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/ --target 192.168.77.2:5000
+```
+
+- `export` copies every pin from the pipeline registry into the archive and
+  creates the directory if it is missing. Run it when the result is frozen,
+  before the inputs are committed.
+- `seed` copies every pin from the archive into the pipeline registry, or into
+  the device registry at `--target HOST:PORT`.
+- Each copy is `crane copy` by the pin's top-level digest, so an index and a
+  single-architecture manifest copy the same way. It keeps the tag that the
+  source registry holds for that digest, `<artifact_id>-<execution id>`.
+- After copying, both verbs look up the top-level digest and every per-platform
+  digest on the destination, and fail naming each missing `<repository>@<digest>`.
+  Running a verb again copies nothing new and verifies again.
+- Copies to or from the pipeline registry join only the `<project>_k3s-registry`
+  network. They take `--project-name` like `bin/stack`, and fail when that stack
+  is not running, because `stop` removes the network.
+- Copies to the device registry use Docker's default network and need no
+  running stack. The device registry is plain HTTP. `--target` is resolved
+  from inside a container, so a registry on this host needs a non-loopback
+  address, not `localhost` or `127.0.0.1`.
+- `crane` and the archive registry are pinned by digest and run as the calling
+  user, so the archive files stay owned by that user.
+
 ### GitHub Handoff Runners
 
 The protected handoff job runs on a dedicated self-hosted GitHub runner with the

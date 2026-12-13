@@ -24,6 +24,7 @@ from ._composition_config import (
     resolve_composition_settings,
 )
 from ._discovery import discover
+from ._domain_contracts import BuiltImageRecord, ImageBuildResult
 from ._generation import generate_proposals
 from ._github_actions import render_github_summary
 from ._github_dispatch import GitHubDispatchError, dispatch_s04
@@ -39,6 +40,7 @@ from ._jenkins_pipeline import (
     preflight_jenkins_run,
     write_stage_wiring,
 )
+from ._json_input import parse_json
 from ._local_dispatch import dispatch_local
 from ._pipeline_event_check import check_events, load_golden
 from ._recovery_contracts import (
@@ -181,6 +183,13 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     adapter_image.add_argument(
         "--stage", choices=STAGE_ORDER, action="append", required=True
     )
+    image_pins = commands.add_parser(
+        "image-pins",
+        help="print each built image of one Image-build result as its repository, "
+        "top-level digest, and per-platform digests, one line per image sorted "
+        "by repository",
+    )
+    image_pins.add_argument("--result", type=Path, required=True)
     stage_status = commands.add_parser(
         "stage-status",
         help="print each Stage's Jenkins and local implementation mode",
@@ -402,6 +411,40 @@ def _stage_status(repository: Path) -> str:
     )
 
 
+def _image_pins(path: Path) -> int:
+    try:
+        result = validate_contract(
+            ImageBuildResult,
+            parse_json(
+                path.read_bytes(),
+                str(path),
+                max_bytes=STAGES["image_build"].grant.domain_output_max_bytes,
+            ),
+            str(path),
+        )
+    except (InputError, OSError) as error:
+        sys.stderr.write(f"sdi-integration: {error}\n")
+        return 2
+    built = sorted(
+        (item for item in result.images if isinstance(item, BuiltImageRecord)),
+        key=lambda item: item.repository,
+    )
+    if not built:
+        sys.stderr.write(f"sdi-integration: {path}: no image was built\n")
+        return 2
+    sys.stdout.write(
+        "".join(
+            " ".join(
+                [item.repository, item.digest]
+                + [platform.digest for platform in item.platforms]
+            )
+            + "\n"
+            for item in built
+        )
+    )
+    return 0
+
+
 def _write_json(path: Path, document: object) -> None:
     path.write_text(f"{json.dumps(document, indent=2, sort_keys=True)}\n")
 
@@ -619,6 +662,8 @@ def main(  # noqa: C901, PLR0911, PLR0912, PLR0915
                 return 2
         sys.stdout.write("".join(f"{image}\n" for image in images))
         return 0
+    if arguments.command == "image-pins":
+        return _image_pins(arguments.result)
     if arguments.command == "stage-status":
         try:
             status = _stage_status(arguments.repository)
