@@ -11,6 +11,7 @@ import json
 import sys
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,12 +23,10 @@ from sdi_pipeline_integration._adapter_kit import serve
 from sdi_pipeline_integration._cd_adapter import (
     KUBECTL_TIMEOUT_SECONDS,
     TEARDOWN_MARGIN_SECONDS,
-    VIRTUAL,
     WORK_LIMIT_DETAIL,
-    Cluster,
     deploy,
 )
-from sdi_pipeline_integration._cd_deployment import CLUSTER_HOSTS, manifest_yaml
+from sdi_pipeline_integration._cd_deployment import VIRTUAL, Cluster, manifest_yaml
 from sdi_pipeline_integration._domain_contracts import FailedPlacement
 from sdi_pipeline_integration._stage_registry import STAGES
 
@@ -53,7 +52,7 @@ with (state / "calls.jsonl").open("a") as log:
     log.write(json.dumps(call) + "\\n")
 verb = arguments[7]
 if (state / f"{{verb}}.fails").exists():
-    sys.stderr.write("error: the fake cluster refused\\n")
+    sys.stderr.write((state / f"{{verb}}.fails").read_text())
     sys.exit(1)
 kinds = [kind for kind in ("nodes", "pods") if kind in arguments]
 for name in [verb, *kinds]:
@@ -134,20 +133,22 @@ class _FakeCluster:
         binary.write_text(FAKE_KUBECTL.format(python=sys.executable, state=str(root)))
         binary.chmod(0o755)
         monkeypatch.setenv("PATH", f"{binary.parent}:/usr/bin:/bin")
-        self.answer(nodes=_nodes(CLUSTER_HOSTS), pods=_pods())
+        self.answer(nodes=_nodes(VIRTUAL.hosts), pods=_pods())
 
     def answer(self, **replies: dict[str, Any]) -> None:
         for kind, reply in replies.items():
             (self.root / f"{kind}.json").write_text(json.dumps(reply))
 
-    def refuse(self, verb: str) -> None:
-        (self.root / f"{verb}.fails").touch()
+    def refuse(
+        self, verb: str, stderr: str = "error: the fake cluster refused"
+    ) -> None:
+        (self.root / f"{verb}.fails").write_text(f"{stderr}\n")
 
     def slow(self, name: str, seconds: float, *, from_call: int = 1) -> None:
         (self.root / f"{name}.slow").write_text(f"{seconds} {from_call}")
 
     def cluster(self, **timing: float) -> Cluster:
-        return Cluster(SERVER, self.root / "kubeconfig.yaml", **timing)
+        return replace(VIRTUAL, kubeconfig=self.root / "kubeconfig.yaml", **timing)
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.root / "calls.jsonl"
@@ -288,6 +289,70 @@ def test_cd_hosts_without_a_ready_node_fail_execution_without_evidence(
     assert {call["argv"][7] for call in fake.calls()} == {"get"}
 
 
+@pytest.mark.parametrize(
+    ("stderr", "line"),
+    [
+        (
+            (
+                'E1213 06:30:00.000000 1 memcache.go:265] "Unhandled Error" '
+                "err=\"couldn't get current server API group list: Get "
+                '\\"https://k3s-xycar:6443/api?timeout=20s\\": dial tcp: lookup '
+                'k3s-xycar on 10.89.0.1:53: no such host"\n'
+                "Unable to connect to the server: dial tcp: lookup k3s-xycar on "
+                "10.89.0.1:53: no such host"
+            ),
+            (
+                "Unable to connect to the server: dial tcp: lookup k3s-xycar on "
+                "<address>:53: no such host"
+            ),
+        ),
+        (
+            (
+                "Unable to connect to the server: dial tcp 192.168.77.2:6443: "
+                "connect: connection refused"
+            ),
+            (
+                "Unable to connect to the server: dial tcp <address>:6443: "
+                "connect: connection refused"
+            ),
+        ),
+        (
+            (
+                'Get "https://k3s-xycar:6443/api/v1/nodes?labelSelector=sdi%2Fhost": '
+                "tls: failed to verify certificate: x509: certificate is valid for "
+                "k3s-orin, not k3s-xycar"
+            ),
+            (
+                "Get <url> tls: failed to verify certificate: x509: certificate is "
+                "valid for k3s-orin, not k3s-xycar"
+            ),
+        ),
+        (
+            "error: You must be logged in to the server (Unauthorized)",
+            "error: You must be logged in to the server (Unauthorized)",
+        ),
+    ],
+)
+def test_cd_nodes_not_ready_names_the_last_kubectl_error_masked(
+    tmp_path: Path, fake: _FakeCluster, stderr: str, line: str
+) -> None:
+    fake.refuse("get", stderr)
+    stage = _stage(tmp_path)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(node_wait_seconds=1)))
+    )
+
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.nodes-not-ready"
+    assert run.response.reason.summary == (
+        "The cluster had no Ready node for every placed host in time."
+    )
+    assert f"the last node read failed: {line}\n" in run.diagnostic
+    assert "unrecorded" not in run.diagnostic
+    assert VIRTUAL.server not in run.diagnostic
+
+
 def test_cd_a_kubectl_failure_is_machinery_and_still_deletes_the_namespace(
     tmp_path: Path, fake: _FakeCluster
 ) -> None:
@@ -299,6 +364,7 @@ def test_cd_a_kubectl_failure_is_machinery_and_still_deletes_the_namespace(
     assert run.response.execution_conclusion == "failed"
     assert run.response.reason is not None
     assert run.response.reason.code == "sdi.cd.cluster-error"
+    assert run.response.reason.summary == "kubectl failed against the cluster."
     assert run.evidence is None
     assert "error: the fake cluster refused" in run.diagnostic
     assert [call["argv"][7] for call in fake.calls()][-2:] == ["apply", "delete"]

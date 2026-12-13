@@ -13,6 +13,7 @@ import subprocess
 import threading
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Self, cast
 
@@ -21,8 +22,8 @@ import requests
 
 from sdi_pipeline_integration import _cd_adapter
 from sdi_pipeline_integration._adapter_kit import DomainAdapter, serve
-from sdi_pipeline_integration._cd_adapter import Cluster, deploy
-from sdi_pipeline_integration._cd_deployment import manifest_yaml
+from sdi_pipeline_integration._cd_adapter import deploy
+from sdi_pipeline_integration._cd_deployment import VIRTUAL, manifest_yaml
 from sdi_pipeline_integration._domain_contracts import (
     DeployedPlacement,
     FailedPlacement,
@@ -105,7 +106,15 @@ def _push(
 def _adapter(cluster: SessionCluster, **timing: float) -> DomainAdapter:
     return serve(
         "cd",
-        partial(deploy, cluster=Cluster(cluster.server, cluster.kubeconfig, **timing)),
+        partial(
+            deploy,
+            cluster=replace(
+                VIRTUAL,
+                server=cluster.server,
+                kubeconfig=cluster.kubeconfig,
+                **timing,
+            ),
+        ),
     )
 
 

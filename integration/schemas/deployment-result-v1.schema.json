@@ -207,7 +207,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "How CD deployed one composition to the virtual cluster.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster.",
+  "description": "How CD deployed one composition to the cluster that cluster_kind names.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster.",
   "properties": {
     "blueprint_id": {
       "maxLength": 63,
