@@ -13,7 +13,8 @@ import json
 import os
 import shutil
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,11 +35,8 @@ from tests._stub_provider import (
     stub_provider,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 SERVICE_REPOSITORY = REPOSITORY_ROOT / "service-repository"
-PROFILE = REPOSITORY_ROOT / "profiles/s-04/waffle-jetson-arm64.yaml"
+PROFILE = Path(__file__).parent / "data/proposal-target-profile.yaml"
 REQUIREMENTS = REPOSITORY_ROOT / "requirements/s-04/deliver-book-to-joe.md"
 INPUTS = [
     "--target-profile",
