@@ -284,6 +284,31 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
         assert image_digest(status["imageID"]) == pinned
         assert status["restartCount"] == 0
         assert f"{record.service_id}: Running after" in run.diagnostic
+    nodes = json.loads(cluster.kubectl("get", "nodes", "-o", "json").stdout)
+    reported = {
+        item["metadata"]["name"]: item["status"]["nodeInfo"] for item in nodes["items"]
+    }
+    assert [
+        (
+            item.host,
+            item.machine_id,
+            item.os_image,
+            item.kernel_version,
+            item.architecture,
+            item.kubelet_version,
+        )
+        for item in evidence.nodes or []
+    ] == [
+        (
+            host,
+            reported[host]["machineID"],
+            reported[host]["osImage"],
+            reported[host]["kernelVersion"],
+            reported[host]["architecture"],
+            reported[host]["kubeletVersion"],
+        )
+        for host in sorted(placed.values())
+    ]
     applied = {
         item["metadata"]["name"]: json.loads(
             item["metadata"]["annotations"][

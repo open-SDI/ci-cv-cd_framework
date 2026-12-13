@@ -8,6 +8,7 @@ config=$root/config/local/controller.env
 project_name=${COMPOSE_PROJECT_NAME:-sdi-jenkins}
 prebuilt=
 cv_warm=true
+JENKINS_CD_DEVICE_KUBECONFIG_FILE=
 k3s_services='k3s-xycar k3s-burger k3s-waffle k3s-orin'
 
 fail() {
@@ -183,6 +184,8 @@ if [ "$action" = setup ]; then
 fi
 
 compose() {
+    [ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] || \
+        set -- --file "$root/compose.device.yaml" "$@"
     docker compose \
         --project-name "$project_name" \
         --project-directory "$root" \
@@ -289,6 +292,7 @@ JENKINS_IMAGE_BUILD_AGENT_SECRET_FILE=
 JENKINS_CV_AGENT_SECRET_FILE=
 JENKINS_CD_AGENT_SECRET_FILE=
 GITHUB_RUNNERS=
+JENKINS_CD_DEVICE_KUBECONFIG_FILE=
 
 while IFS='=' read -r key value; do
     case "$key" in
@@ -309,6 +313,7 @@ while IFS='=' read -r key value; do
         JENKINS_CV_AGENT_SECRET_FILE) JENKINS_CV_AGENT_SECRET_FILE=$value ;;
         JENKINS_CD_AGENT_SECRET_FILE) JENKINS_CD_AGENT_SECRET_FILE=$value ;;
         GITHUB_RUNNERS) GITHUB_RUNNERS=$value ;;
+        JENKINS_CD_DEVICE_KUBECONFIG_FILE) JENKINS_CD_DEVICE_KUBECONFIG_FILE=$value ;;
         *) fail "unknown configuration key: $key" ;;
     esac
 done < "$config"
@@ -412,6 +417,18 @@ runner_services=${runner_services# }
 proxy_services=${proxy_services# }
 COMPOSE_PROFILES=$(printf '%s' "$runner_services" | tr ' ' ',')
 export COMPOSE_PROFILES
+
+# A device stack is never started, so no GitHub-dispatched pipeline can reach
+# the robots; its CD runs only through run-stage.
+cluster_kind=virtual
+if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ]; then
+    cluster_kind=device
+    case "$action" in
+        start|start-controller|register-runner|reconcile-agent|resume)
+            fail "$action refuses a device stack, whose controller.env sets JENKINS_CD_DEVICE_KUBECONFIG_FILE; run CD on it with run-stage cd"
+            ;;
+    esac
+fi
 
 load_installation() {
     [ -f "$installation" ] || fail 'reviewed installation authority is missing'
@@ -698,6 +715,8 @@ case "$action" in
         done
         ;;
 esac
+[ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] || \
+    validate_secret_file "$JENKINS_CD_DEVICE_KUBECONFIG_FILE"
 
 command -v docker >/dev/null 2>&1 || fail 'Docker Engine is required'
 command -v uv >/dev/null 2>&1 || fail 'uv is required'
@@ -727,7 +746,7 @@ export JENKINS_ADMIN_PASSWORD_FILE JENKINS_HANDOFF_PASSWORD_FILE
 export JENKINS_OPENAI_API_KEY_FILE
 export JENKINS_INTEGRATION_AGENT_SECRET_FILE JENKINS_CI_AGENT_SECRET_FILE
 export JENKINS_IMAGE_BUILD_AGENT_SECRET_FILE JENKINS_CV_AGENT_SECRET_FILE
-export JENKINS_CD_AGENT_SECRET_FILE
+export JENKINS_CD_AGENT_SECRET_FILE JENKINS_CD_DEVICE_KUBECONFIG_FILE
 export JENKINS_COMPOSITION_AGENT_IMAGE JENKINS_IMAGE_BUILD_AGENT_IMAGE
 export JENKINS_CV_AGENT_IMAGE JENKINS_CD_AGENT_IMAGE
 export JENKINS_AGENT_NETWORK_INTERNAL
@@ -888,6 +907,33 @@ interrupt_stage_run() {
     exit "$1"
 }
 
+# The Orin's namespaces outlive the run that made them, and its delete does not
+# wait, so a device run starts only once no sdi-* namespace is left.
+require_no_device_namespaces() {
+    namespaces=$(compose run --rm --no-deps -T --entrypoint kubectl cd \
+        --kubeconfig /run/secrets/cd-device-kubeconfig \
+        --server https://k3s-orin:6443 --cache-dir /tmp/kubectl-cache \
+        --request-timeout=20s get namespaces --no-headers \
+        --output custom-columns=NAME:.metadata.name,PHASE:.status.phase \
+        </dev/null) || \
+        fail 'run-stage cannot reach the cluster at https://k3s-orin:6443; check the cable, the Orin, and the kubeconfig in JENKINS_CD_DEVICE_KUBECONFIG_FILE'
+    left=
+    names=
+    while read -r name phase; do
+        case "$name" in
+            sdi-*)
+                left="$left $name ($phase)"
+                names="$names $name"
+                ;;
+        esac
+    done <<EOF
+$namespaces
+EOF
+    [ -z "$names" ] || \
+        fail "run-stage refuses a device cluster that still has sdi-* namespaces:$left; clear them on the Orin with: sudo k3s kubectl delete namespace$names"
+    printf '%s\n' 'run-stage: no sdi-* namespaces left on the device cluster'
+}
+
 run_single_stage() {
     require_build_stamp
     run_image=$(agent_image "$run_service")
@@ -898,6 +944,7 @@ run_single_stage() {
         fail "the checkout is owned by uid $checkout_uid, but the $run_service agent runs as uid $container_uid, so Git in the container would refuse it"
     commit=$(git -C "$repository_root" rev-parse --verify HEAD) || \
         fail 'cannot read the checkout commit'
+    [ "$run_stage:$cluster_kind" != cd:device ] || require_no_device_namespaces
     on_origin_main=no
     ! git -C "$repository_root" merge-base --is-ancestor "$commit" \
         refs/remotes/origin/main 2>/dev/null || on_origin_main=yes
@@ -961,7 +1008,28 @@ print(
     envelope["execution_conclusion"], envelope.get("domain_outcome", "-"),
 )
 PY
+    [ "$run_stage" != cd ] || require_result_cluster_kind
     printf 'run-stage: evidence in %s\n' "$evidence"
+}
+
+# The adapter picks its cluster from the mounted kubeconfig, so the result must
+# name the kind this stack's controller.env implies.
+require_result_cluster_kind() {
+    result=$evidence/attempt/outputs/deployment-result.json
+    if [ ! -f "$result" ]; then
+        printf '%s\n' 'run-stage: the CD attempt wrote no deployment result, so its cluster_kind is unchecked'
+        return
+    fi
+    result_kind=$(python3 - "$result" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as result:
+    print(json.load(result)["cluster_kind"])
+PY
+    ) || fail "cannot read cluster_kind from $result"
+    [ "$result_kind" = "$cluster_kind" ] || \
+        fail "the CD result's cluster_kind is $result_kind, but this is a $cluster_kind stack; evidence in $evidence"
 }
 
 # The engine cancels the sim build once its client container is gone, but

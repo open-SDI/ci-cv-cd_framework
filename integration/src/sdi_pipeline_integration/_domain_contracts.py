@@ -528,6 +528,9 @@ PinnedImage = Annotated[
     ),
 ]
 ClusterKind = Literal["virtual", "device"]
+MachineId = Annotated[
+    str, StringConstraints(strict=True, pattern=r"^(?:[0-9a-f]{32})?$")
+]
 PodPhase = Literal["Pending", "Running", "Succeeded", "Failed", "Unknown"]
 DeploymentGap = Literal[
     "unresolved-placement",
@@ -619,6 +622,21 @@ PlacementRecord = Annotated[
 ]
 
 
+class NodeIdentity(ContractModel):
+    """What the kubelet of a placed host's node reported about its machine.
+
+    The machine ID is the OS install's /etc/machine-id, so it follows an SD
+    card between boards. A virtual node reports it empty.
+    """
+
+    host: Slug
+    machine_id: MachineId
+    os_image: NonBlank
+    kernel_version: NonBlank
+    architecture: NonBlank
+    kubelet_version: NonBlank
+
+
 def deployment_outcome(
     placements: Sequence[PlacementRecord],
 ) -> Literal["succeeded", "failed", "not_evaluated"]:
@@ -636,7 +654,9 @@ class DeploymentResult(ContractModel):
     The outcome is the attempt's domain outcome: not evaluated when a pipeline
     gap kept every placement off the cluster, failed when any placement broke
     the pass rule, and succeeded otherwise. The manifest is the Kubernetes
-    v1 List CD applied, recorded whenever it reached the cluster.
+    v1 List CD applied, recorded whenever it reached the cluster. The nodes
+    name the machine behind each placed host and are recorded with it; a
+    result stored before CD recorded nodes holds a manifest alone.
     """
 
     schema_version: Literal["sdi.deployment-result/v1"]
@@ -654,11 +674,12 @@ class DeploymentResult(ContractModel):
     cluster_kind: ClusterKind
     placements: Annotated[list[PlacementRecord], Field(min_length=1)]
     manifest: dict[str, JsonValue] | SkipJsonSchema[None] = None
+    nodes: list[NodeIdentity] | SkipJsonSchema[None] = None
 
     @model_validator(mode="before")
     @classmethod
     def reject_explicit_unknowns(cls, data: object) -> object:
-        return reject_explicit_nulls(data, ("manifest",))
+        return reject_explicit_nulls(data, ("manifest", "nodes"))
 
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
@@ -678,6 +699,15 @@ class DeploymentResult(ContractModel):
         if bool(undeployed) == (self.manifest is not None):
             msg = "a result holds a manifest exactly when it was evaluated"
             raise ValueError(msg)
+        if self.nodes is not None:
+            if self.manifest is None:
+                msg = "a result holds nodes only when it was evaluated"
+                raise ValueError(msg)
+            hosts = [item.host for item in self.nodes]
+            _require_unique(hosts, "node host")
+            if set(hosts) != {item.host for item in self.placements}:
+                msg = "nodes name exactly the placed hosts"
+                raise ValueError(msg)
         outcome = deployment_outcome(self.placements)
         if self.domain_outcome != outcome:
             msg = f"placements make the domain outcome {outcome}"

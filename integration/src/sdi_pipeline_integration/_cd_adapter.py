@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
 from ._adapter_kit import SUCCEEDED, Outcome, Verdict, serve
@@ -22,6 +22,7 @@ from ._cd_deployment import (
     SERVICE_LABEL,
     VIRTUAL,
     CdInputs,
+    Evaluated,
     Gap,
     deployment_result,
     judge,
@@ -36,6 +37,7 @@ from ._domain_contracts import (
     DeploymentSchema,
     FailedPlacement,
     ImageBuildResult,
+    NodeIdentity,
     SourceInputDigest,
     UndeployedPlacement,
 )
@@ -180,6 +182,32 @@ class _List(_Kubernetes):
     items: list[_Object]
 
 
+class _NodeInfo(BaseModel):
+    """Kubernetes spells these IDs in capitals, which to_camel would miss."""
+
+    model_config = ConfigDict(frozen=True)
+
+    machine_id: str = Field(alias="machineID")
+    os_image: str = Field(alias="osImage")
+    kernel_version: str = Field(alias="kernelVersion")
+    architecture: str
+    kubelet_version: str = Field(alias="kubeletVersion")
+
+
+class _NodeStatus(_Kubernetes):
+    conditions: list[_Condition] = []
+    node_info: _NodeInfo
+
+
+class _Node(_Kubernetes):
+    metadata: _Metadata
+    status: _NodeStatus
+
+
+class _Nodes(_Kubernetes):
+    items: list[_Node]
+
+
 class _InvolvedObject(_Kubernetes):
     kind: str = ""
     name: str = ""
@@ -218,13 +246,15 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
         waited = time.monotonic()
         until = min(deadline, waited + cluster.node_wait_seconds)
         hosts = {item.host for item in pins}
-        if _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic) is None:
+        ready = _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic)
+        if ready is None:
             diagnostic.line(
                 f"no Ready node for every placed host after "
                 f"{round(time.monotonic() - waited)} s"
             )
             return Verdict(NODES_NOT_READY)
         diagnostic.line(f"nodes Ready after {round(time.monotonic() - waited)} s")
+        nodes = [_identity(ready[host]) for host in sorted(hosts)]
         try:
             kubectl("create", "namespace", namespace)
             kubectl("apply", "-n", namespace, "-f", "-", stdin=manifest_yaml(manifest))
@@ -254,7 +284,8 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
             _delete(ending, namespace, diagnostic)
     if not held:
         records = tuple(_cut(item, starting) for item in records)
-    return _verdict(diagnostic, deployment_result(inputs, cluster, records, manifest))
+    evaluated = Evaluated(manifest, nodes)
+    return _verdict(diagnostic, deployment_result(inputs, cluster, records, evaluated))
 
 
 def _as_published(manifest: Manifest) -> Manifest:
@@ -290,34 +321,49 @@ def _read(invocation: Invocation) -> CdInputs:
 
 def _ready_nodes(
     kubectl: Kubectl, hosts: set[str], diagnostic: Diagnostic
-) -> tuple[_Object, ...] | None:
-    """Wait for a Ready node on every host; a silent cluster has none yet."""
+) -> dict[str, _Node] | None:
+    """Wait for a Ready node named after every host; a silent cluster has none yet.
+
+    The one read that proves readiness also carries each node's identity.
+    """
     while True:
         error = ""
         try:
-            nodes = _List.model_validate_json(
+            nodes = _Nodes.model_validate_json(
                 kubectl("get", "nodes", "-l", HOST_LABEL, "-o", "json")
             ).items
         except KubectlError as caught:
             nodes, error = [], str(caught)
         except ValidationError:
             nodes, error = [], "kubectl get nodes printed no node list"
-        ready = tuple(
-            node
+        ready = {
+            node.metadata.name: node
             for node in nodes
             if HOST_LABEL in node.metadata.labels
             and any(
                 item.type == "Ready" and item.status == "True"
                 for item in node.status.conditions
             )
-        )
-        if hosts <= {node.metadata.labels[HOST_LABEL] for node in ready}:
+        }
+        if hosts <= ready.keys():
             return ready
         if time.monotonic() + POLL_SECONDS > kubectl.deadline:
             if error:
                 diagnostic.line(f"the last node read failed: {error}")
             return None
         time.sleep(POLL_SECONDS)
+
+
+def _identity(node: _Node) -> NodeIdentity:
+    info = node.status.node_info
+    return NodeIdentity(
+        host=node.metadata.name,
+        machine_id=info.machine_id,
+        os_image=info.os_image,
+        kernel_version=info.kernel_version,
+        architecture=info.architecture,
+        kubelet_version=info.kubelet_version,
+    )
 
 
 def _still_starting(
