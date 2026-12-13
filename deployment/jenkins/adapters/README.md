@@ -15,7 +15,7 @@ to the pipeline registry; it receives no secrets. `cv-v1.yaml` selects the
 implemented `sdi-cv-adapter`, which runs each composition in the stack's CV
 engine; it receives no secrets. It is CV's only descriptor, locally too.
 `cd-v1.yaml` selects the implemented `sdi-cd-adapter`, which deploys one
-combination on the stack's K3s stand-in cluster; it receives no secrets.
+combination on the stack's K3s virtual cluster; it receives no secrets.
 `cd-fixture-v1.yaml` and `image-build-fixture-v1.yaml`, which `dispatch-local`
 uses because the cluster and the builder exist only inside the stack, receive
 no secrets and

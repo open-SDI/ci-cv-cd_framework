@@ -1,4 +1,4 @@
-"""The CD adapter against the session's K3s stand-in cluster.
+"""The CD adapter against the session's K3s virtual cluster.
 
 Each test pushes its own images to the session registry, runs the adapter from
 the host with the host kubectl, and leaves its request, evidence, diagnostic,

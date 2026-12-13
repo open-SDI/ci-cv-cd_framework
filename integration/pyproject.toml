@@ -48,7 +48,7 @@ markers = [
     "live: calls a real model provider over the network",
     "slow: waits out a real work limit or deadline",
     "cv_engine: runs real S-04 compositions in the CV engine pair that SDI_CV_ENGINE_URL and SDI_CV_REGISTRY_URL name",
-    "k3s: runs the CD adapter against the K3s stand-in cluster that SDI_K3S_SERVER_URL, SDI_K3S_KUBECONFIG, and SDI_K3S_REGISTRY_URL name",
+    "k3s: runs the CD adapter against the K3s virtual cluster that SDI_K3S_SERVER_URL, SDI_K3S_KUBECONFIG, and SDI_K3S_REGISTRY_URL name",
 ]
 testpaths = ["tests"]
 

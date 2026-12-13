@@ -32,7 +32,7 @@ When those tests are selected and the engine or registry does not answer, the
 session stops with a non-zero exit before any test runs.
 
 Tests marked `k3s` run the CD adapter, `sdi-cd-adapter`, from the host against
-a K3s stand-in cluster built from the K3s services in
+a K3s virtual cluster built from the K3s services in
 `deployment/jenkins/compose.yaml`. They use the host `kubectl`, and they copy
 their images into the cluster's registry with `docker buildx imagetools`. Set
 `SDI_K3S_SERVER_URL` to the API server, `SDI_K3S_KUBECONFIG` to a kubeconfig
@@ -341,7 +341,7 @@ Fixture chain's output makes it skip with `sdi.dependency.fixture-evidence`.
 ## CD Adapter
 
 `sdi-cd-adapter` runs only in Jenkins, on the `cd` agent, against the stack's
-K3s stand-in cluster at `https://k3s-xycar:6443`. It reads the kubeconfig that
+K3s virtual cluster at `https://k3s-xycar:6443`. It reads the kubeconfig that
 the K3s server writes into the volume mounted at `/etc/sdi/k3s`. It deploys one
 composition in one attempt. A failed CV verdict skips CD, and a CV that did not
 evaluate the composition lets CD run.

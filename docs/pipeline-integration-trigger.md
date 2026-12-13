@@ -223,7 +223,7 @@ The composition Stage is implemented and calls the default generator of the
 committed composition config over the checked-out service repository, which
 image build is also given for its recipes. Image build, CV, and CD are
 implemented: a successful composition is followed by a real image build, a CV
-verdict, and a deployment to the stack's K3s stand-in cluster. Fixture files
+verdict, and a deployment to the stack's K3s virtual cluster. Fixture files
 prove only the
 pipeline interface and evidence handling. They are not proof of a real Domain
 capability, CV verdict, deployment outcome, supported-combination KPI, or any
