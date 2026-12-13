@@ -30,6 +30,13 @@ from ._cd_deployment import (
     pin,
     render,
 )
+from ._cd_inventory import (
+    InventoryError,
+    Mismatch,
+    Reported,
+    load_inventory,
+    recognise,
+)
 from ._contracts import TargetExecutionProfile
 from ._domain_contracts import (
     CompositionBlueprint,
@@ -68,6 +75,13 @@ NODES_NOT_READY = Outcome(
     "not_evaluated",
     "dependency",
     "The cluster had no Ready node for every placed host in time.",
+)
+NODE_IDENTITY_MISMATCH = Outcome(
+    "node-identity-mismatch",
+    "failed",
+    "not_evaluated",
+    "dependency",
+    "A node selected to host a service is not a unit the device inventory names.",
 )
 CLUSTER_ERROR = Outcome(
     "cluster-error",
@@ -243,18 +257,9 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
     with tempfile.TemporaryDirectory(prefix="sdi-cd-") as scratch:
         kubectl = Kubectl(binary, cluster, Path(scratch), deadline)
         ending = replace(kubectl, deadline=invocation.deadline_monotonic)
-        waited = time.monotonic()
-        until = min(deadline, waited + cluster.node_wait_seconds)
-        hosts = {item.host for item in pins}
-        ready = _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic)
-        if ready is None:
-            diagnostic.line(
-                f"no Ready node for every placed host after "
-                f"{round(time.monotonic() - waited)} s"
-            )
-            return Verdict(NODES_NOT_READY)
-        diagnostic.line(f"nodes Ready after {round(time.monotonic() - waited)} s")
-        nodes = [_identity(ready[host]) for host in sorted(hosts)]
+        nodes = _placed_nodes(kubectl, cluster, inputs, pins, diagnostic)
+        if isinstance(nodes, Outcome):
+            return Verdict(nodes)
         try:
             kubectl("create", "namespace", namespace)
             kubectl("apply", "-n", namespace, "-f", "-", stdin=manifest_yaml(manifest))
@@ -319,12 +324,41 @@ def _read(invocation: Invocation) -> CdInputs:
     )
 
 
+def _placed_nodes(
+    kubectl: Kubectl,
+    cluster: Cluster,
+    inputs: CdInputs,
+    pins: Sequence[Pin],
+    diagnostic: Diagnostic,
+) -> list[NodeIdentity] | Outcome:
+    """Wait for each placed host's node, then name the machine behind it."""
+    waited = time.monotonic()
+    until = min(kubectl.deadline, waited + cluster.node_wait_seconds)
+    hosts = {item.host for item in pins}
+    read = _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic)
+    if read is None:
+        diagnostic.line(
+            f"no Ready node for every placed host after "
+            f"{round(time.monotonic() - waited)} s"
+        )
+        return NODES_NOT_READY
+    diagnostic.line(f"nodes Ready after {round(time.monotonic() - waited)} s")
+    nodes = _identities(read, hosts, inputs, cluster, diagnostic)
+    if isinstance(nodes, Mismatch):
+        for line in nodes.lines:
+            diagnostic.line(line)
+        return NODE_IDENTITY_MISMATCH
+    return nodes
+
+
 def _ready_nodes(
     kubectl: Kubectl, hosts: set[str], diagnostic: Diagnostic
-) -> dict[str, _Node] | None:
+) -> list[_Node] | None:
     """Wait for a Ready node named after every host; a silent cluster has none yet.
 
-    The one read that proves readiness also carries each node's identity.
+    The one read that proves readiness also carries each node's identity. It
+    returns every labelled node, since keying them by name would hide two
+    nodes that share a label.
     """
     while True:
         error = ""
@@ -346,7 +380,7 @@ def _ready_nodes(
             )
         }
         if hosts <= ready.keys():
-            return ready
+            return nodes
         if time.monotonic() + POLL_SECONDS > kubectl.deadline:
             if error:
                 diagnostic.line(f"the last node read failed: {error}")
@@ -354,15 +388,64 @@ def _ready_nodes(
         time.sleep(POLL_SECONDS)
 
 
-def _identity(node: _Node) -> NodeIdentity:
+def _identities(
+    read: Sequence[_Node],
+    hosts: set[str],
+    inputs: CdInputs,
+    cluster: Cluster,
+    diagnostic: Diagnostic,
+) -> list[NodeIdentity] | Mismatch:
+    """Name each placed host's node, checked against the inventory when there is one.
+
+    The check reads the raw machine ID, so a kubelet whose ID the contract
+    rejects is a mismatch rather than a crash.
+    """
+    by_name = {node.metadata.name: node for node in read}
+    units: dict[str, str] = {}
+    if cluster.inventory is not None:
+        try:
+            inventory = load_inventory(cluster.inventory)
+        except FileNotFoundError:
+            return Mismatch(("the device inventory is not mounted",))
+        except OSError as error:
+            return Mismatch((f"the device inventory: {type(error).__name__}",))
+        except InventoryError as error:
+            return Mismatch((str(error),))
+        diagnostic.fact("inventory_sha256", inventory.sha256)
+        architectures = {
+            host: inputs.profile.hosts[host].architecture for host in hosts
+        }
+        named = recognise(
+            [
+                Reported(
+                    node.metadata.name,
+                    node.metadata.labels.get(HOST_LABEL, ""),
+                    node.status.node_info.machine_id,
+                    node.status.node_info.architecture,
+                )
+                for node in read
+            ],
+            architectures,
+            inventory,
+        )
+        if isinstance(named, Mismatch):
+            return named
+        units = named
+    return [_identity(by_name[host], units.get(host)) for host in sorted(hosts)]
+
+
+def _identity(node: _Node, unit: str | None) -> NodeIdentity:
     info = node.status.node_info
-    return NodeIdentity(
-        host=node.metadata.name,
-        machine_id=info.machine_id,
-        os_image=info.os_image,
-        kernel_version=info.kernel_version,
-        architecture=info.architecture,
-        kubelet_version=info.kubelet_version,
+    return NodeIdentity.model_validate(
+        {
+            "host": node.metadata.name,
+            "machine_id": info.machine_id,
+            "os_image": info.os_image,
+            "kernel_version": info.kernel_version,
+            "architecture": info.architecture,
+            "kubelet_version": info.kubelet_version,
+        }
+        | ({} if unit is None else {"unit": unit})
     )
 
 

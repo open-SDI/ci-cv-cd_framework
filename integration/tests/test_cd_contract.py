@@ -98,7 +98,10 @@ def test_cd_result_names_the_node_behind_each_placed_host() -> None:
     nodes = _validate(SUCCEEDED).nodes
 
     assert nodes is not None
-    assert [item.model_dump() for item in nodes] == [node("orin"), node("waffle")]
+    assert [item.model_dump(exclude_none=True) for item in nodes] == [
+        node("orin"),
+        node("waffle"),
+    ]
 
 
 def test_cd_a_virtual_node_may_report_an_empty_machine_id() -> None:
@@ -107,9 +110,43 @@ def test_cd_a_virtual_node_may_report_an_empty_machine_id() -> None:
     _validate(SUCCEEDED | {"nodes": virtual})
 
 
+def _on_device(document: dict[str, Any]) -> dict[str, Any]:
+    return document | {
+        "cluster_kind": "device",
+        "nodes": [
+            node(host) | {"unit": f"{host}-01", "machine_id": f"{index}" * 32}
+            for index, host in enumerate(("orin", "waffle"), start=1)
+        ],
+    }
+
+
 @pytest.mark.parametrize("kind", ["virtual", "device"])
 def test_cd_result_names_the_cluster_it_deployed_to(kind: str) -> None:
-    assert _validate(SUCCEEDED | {"cluster_kind": kind}).cluster_kind == kind
+    document = _on_device(SUCCEEDED) if kind == "device" else SUCCEEDED
+    assert _validate(document).cluster_kind == kind
+
+
+def test_cd_a_device_result_names_the_unit_behind_each_placed_host() -> None:
+    nodes = _validate(_on_device(SUCCEEDED)).nodes or []
+
+    assert [(item.host, item.unit) for item in nodes] == [
+        ("orin", "orin-01"),
+        ("waffle", "waffle-01"),
+    ]
+
+
+def test_cd_a_device_result_without_evaluation_names_no_nodes() -> None:
+    assert _validate(NOT_EVALUATED | {"cluster_kind": "device"}).nodes is None
+
+
+def _device_nodes(*changes: dict[str, Any]) -> dict[str, Any]:
+    document = _on_device(SUCCEEDED)
+    return document | {
+        "nodes": [
+            item | change
+            for item, change in zip(document["nodes"], changes, strict=True)
+        ]
+    }
 
 
 @pytest.mark.parametrize(
@@ -338,6 +375,34 @@ def test_cd_result_written_before_the_kubernetes_reason_still_validates() -> Non
             SUCCEEDED | {"nodes": [_without(node("orin"), "os_image"), node("waffle")]},
             "os_image",
         ),
+        (
+            SUCCEEDED | {"nodes": [node("orin") | {"unit": "orin-01"}, node("waffle")]},
+            "only a device result names units",
+        ),
+        (
+            _device_nodes({"unit": None}, {}),
+            "unit must be omitted when unknown",
+        ),
+        (
+            _on_device(SUCCEEDED) | {"nodes": [node("orin"), node("waffle")]},
+            "a device result names the unit and machine ID of every placed host",
+        ),
+        (
+            _device_nodes({"machine_id": ""}, {}),
+            "a device result names the unit and machine ID of every placed host",
+        ),
+        (
+            _without(_on_device(SUCCEEDED), "nodes"),
+            "a device result names the unit and machine ID of every placed host",
+        ),
+        (
+            _device_nodes({}, {"unit": "orin-01"}),
+            "node unit values must be unique",
+        ),
+        (
+            _device_nodes({}, {"machine_id": "1" * 32}),
+            "node machine_id values must be unique",
+        ),
     ],
     ids=[
         "succeeded-with-a-failed-placement",
@@ -384,6 +449,13 @@ def test_cd_result_written_before_the_kubernetes_reason_still_validates() -> Non
         "node-with-system-uuid",
         "machine-id-not-lowercase-hex",
         "node-without-os-image",
+        "virtual-node-with-a-unit",
+        "null-unit",
+        "device-nodes-without-units",
+        "device-node-without-a-machine-id",
+        "device-result-without-nodes",
+        "device-units-shared",
+        "device-machine-ids-shared",
     ],
 )
 def test_cd_result_rejects_a_broken_rule(document: dict[str, Any], rule: str) -> None:

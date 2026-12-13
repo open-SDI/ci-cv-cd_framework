@@ -143,7 +143,7 @@
     "JsonValue": {},
     "NodeIdentity": {
       "additionalProperties": false,
-      "description": "What the kubelet of a placed host's node reported about its machine.\n\nThe machine ID is the OS install's /etc/machine-id, so it follows an SD\ncard between boards. A virtual node reports it empty.",
+      "description": "What the kubelet of a placed host's node reported about its machine.\n\nThe machine ID is the OS install's /etc/machine-id, so it follows an SD\ncard between boards. A virtual node reports it empty. A device node also\nnames its unit, the device inventory's name for the physical machine.",
       "properties": {
         "architecture": {
           "minLength": 1,
@@ -174,6 +174,12 @@
         "os_image": {
           "minLength": 1,
           "title": "Os Image",
+          "type": "string"
+        },
+        "unit": {
+          "maxLength": 63,
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+          "title": "Unit",
           "type": "string"
         }
       },
@@ -254,7 +260,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "How CD deployed one composition to the cluster that cluster_kind names.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster. The nodes\nname the machine behind each placed host and are recorded with it; a\nresult stored before CD recorded nodes holds a manifest alone.",
+  "description": "How CD deployed one composition to the cluster that cluster_kind names.\n\nThe outcome is the attempt's domain outcome: not evaluated when a pipeline\ngap kept every placement off the cluster, failed when any placement broke\nthe pass rule, and succeeded otherwise. The manifest is the Kubernetes\nv1 List CD applied, recorded whenever it reached the cluster. The nodes\nname the machine behind each placed host and are recorded with it; a\nresult stored before CD recorded nodes holds a manifest alone. A device\nresult names the unit and machine ID of every placed host's node.",
   "properties": {
     "blueprint_id": {
       "maxLength": 63,

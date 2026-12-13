@@ -8,6 +8,8 @@ the bounds it keeps, not that it drives a cluster; the k3s tier proves that.
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import sys
 import time
@@ -254,7 +256,9 @@ def test_cd_the_node_read_that_proves_readiness_names_each_placed_hosts_node(
         "architecture": "amd64",
         "kubelet_version": "v1.33.5+k3s1",
     }
-    assert [item.model_dump() for item in run.evidence.nodes or []] == [
+    assert [
+        item.model_dump(exclude_none=True) for item in run.evidence.nodes or []
+    ] == [
         {"host": "waffle", "machine_id": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10"} | recorded,
         {"host": "xycar", "machine_id": ""} | recorded,
     ]
@@ -740,3 +744,201 @@ def test_cd_a_failed_events_read_is_no_cluster_error_and_keeps_the_teardown(
         ["get", "events"],
         ["delete", "namespace"],
     ]
+
+
+ON_DEVICE = {"cd-waffle": "waffle", "cd-orin": "orin"}
+MACHINE_IDS = {"burger": "c" * 32, "orin": "a" * 32, "waffle": "b" * 32}
+INVENTORY = "".join(
+    f'{host}-01:\n  host: {host}\n  machine_id: "{machine_id}"\n'
+    for host, machine_id in MACHINE_IDS.items()
+)
+
+
+def _device_nodes(**reported: dict[str, Any]) -> dict[str, Any]:
+    """Answer with the recorded nodes as arm64 units, changed as `reported` says."""
+    nodes = copy.deepcopy(_nodes(DEVICE.hosts))
+    for item in nodes["items"]:
+        name = item["metadata"]["name"]
+        item["status"]["nodeInfo"] |= {
+            "machineID": MACHINE_IDS[name],
+            "architecture": "arm64",
+        }
+        change = reported.get(name, {})
+        item["metadata"]["labels"] |= change.get("labels", {})
+        item["status"]["nodeInfo"] |= change.get("nodeInfo", {})
+    return nodes
+
+
+def _device_run(
+    tmp_path: Path, fake: _FakeCluster, inventory: str | None = INVENTORY
+) -> CdRun:
+    path = tmp_path / "cd-device-inventory"
+    if inventory is not None:
+        path.write_text(inventory)
+    cluster = replace(
+        DEVICE,
+        kubeconfig=fake.root / "kubeconfig.yaml",
+        inventory=path,
+        settle_seconds=0,
+    )
+    stage = CdStage(tmp_path / "stage", str(uuid.uuid4()))
+    stage.write(
+        ON_DEVICE,
+        [built(service_id, {"arm64": ARM64}) for service_id in ON_DEVICE],
+        profile="waffle-jetson-arm64",
+    )
+    return stage.run(serve("cd", partial(deploy, cluster=cluster)))
+
+
+def _refused_before_the_namespace(run: CdRun, fake: _FakeCluster) -> str:
+    assert run.response.execution_conclusion == "failed"
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.node-identity-mismatch"
+    assert run.evidence is None
+    assert "create" not in [call["argv"][7] for call in fake.calls()]
+    return run.diagnostic
+
+
+def test_cd_a_device_run_names_the_unit_behind_each_placed_host(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(
+        nodes=_device_nodes(),
+        pods={
+            "items": [
+                {
+                    "metadata": {
+                        "name": f"{service_id}-pod",
+                        "labels": {"sdi/service": service_id},
+                    },
+                    "spec": {"nodeName": host},
+                    "status": {
+                        "phase": "Running",
+                        "containerStatuses": [
+                            {
+                                "imageID": f"registry:5000/sdi/{service_id}@{ARM64}",
+                                "restartCount": 0,
+                                "state": {"running": {}},
+                                "lastState": {},
+                            }
+                        ],
+                    },
+                }
+                for service_id, host in ON_DEVICE.items()
+            ]
+        },
+    )
+
+    run = _device_run(tmp_path, fake)
+
+    assert run.evidence is not None
+    assert run.evidence.domain_outcome == "succeeded"
+    assert run.evidence.cluster_kind == "device"
+    assert [
+        (item.host, item.unit, item.machine_id) for item in run.evidence.nodes or []
+    ] == [("orin", "orin-01", "a" * 32), ("waffle", "waffle-01", "b" * 32)]
+    digest = hashlib.sha256(INVENTORY.encode()).hexdigest()
+    assert f"inventory_sha256: {digest}" in run.diagnostic.splitlines()
+
+
+def test_cd_a_device_node_missing_from_the_inventory_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(waffle={"nodeInfo": {"machineID": "d" * 32}}))
+
+    run = _device_run(tmp_path, fake)
+
+    assert (
+        f"node waffle reported machine ID {'d' * 32}, which no unit in the device "
+        "inventory has\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+def test_cd_a_device_node_on_another_units_machine_id_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    inventory = INVENTORY.replace("host: waffle", "host: xycar")
+    fake.answer(nodes=_device_nodes())
+
+    run = _device_run(tmp_path, fake, inventory)
+
+    assert (
+        f"node waffle reported machine ID {'b' * 32}, which the device inventory "
+        "gives unit waffle-01 on host xycar\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+def test_cd_a_device_node_of_another_architecture_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"architecture": "amd64"}}))
+
+    run = _device_run(tmp_path, fake)
+
+    assert (
+        "node orin reported architecture 'amd64', but the profile host orin is arm64\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+def test_cd_two_device_nodes_sharing_a_machine_id_stop_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(burger={"nodeInfo": {"machineID": "b" * 32}}))
+
+    run = _device_run(tmp_path, fake)
+
+    assert (
+        f"node waffle shares machine ID {'b' * 32} with node burger\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+def test_cd_two_device_nodes_sharing_a_host_label_stop_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(burger={"labels": {"sdi/host": "orin"}}))
+
+    run = _device_run(tmp_path, fake)
+
+    assert (
+        "nodes burger, orin share the sdi/host label orin\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+@pytest.mark.parametrize(
+    "machine_id", ["uninitialized", "A" * 32, ""], ids=["literal", "upper", "empty"]
+)
+def test_cd_a_device_machine_id_the_contract_rejects_is_a_mismatch_not_a_crash(
+    tmp_path: Path, fake: _FakeCluster, machine_id: str
+) -> None:
+    fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"machineID": machine_id}}))
+
+    run = _device_run(tmp_path, fake)
+
+    assert (
+        f"node orin reported machine ID {machine_id!r}, not 32 lowercase hex "
+        "characters\n"
+    ) in _refused_before_the_namespace(run, fake)
+
+
+@pytest.mark.parametrize(
+    ("inventory", "line"),
+    [
+        (None, "the device inventory is not mounted"),
+        (
+            INVENTORY.replace("c" * 32, "a" * 32),
+            (
+                "the device inventory gives units burger-01, orin-01 the same "
+                f"machine_id {'a' * 32}"
+            ),
+        ),
+    ],
+    ids=["absent", "duplicate-machine-id"],
+)
+def test_cd_a_device_run_without_a_usable_inventory_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster, inventory: str | None, line: str
+) -> None:
+    fake.answer(nodes=_device_nodes())
+
+    run = _device_run(tmp_path, fake, inventory)
+
+    assert f"{line}\n" in _refused_before_the_namespace(run, fake)

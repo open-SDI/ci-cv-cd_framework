@@ -1,0 +1,15 @@
+# The device inventory: one entry per physical unit, named by the unit.
+# host is the node name and sdi/host label the unit serves as; machine_id is
+# its /etc/machine-id, 32 lowercase hex characters, quoted so YAML reads it as
+# text. Copy it beside the device stack's controller.env, mode 0600, and name
+# it in JENKINS_CD_DEVICE_INVENTORY_FILE. No two units share a host or a
+# machine ID.
+orin-agx-01:
+  host: orin
+  machine_id: "0123456789abcdef0123456789abcdef"
+pi5-01:
+  host: waffle
+  machine_id: "11111111111111111111111111111111"
+pi5-02:
+  host: burger
+  machine_id: "22222222222222222222222222222222"

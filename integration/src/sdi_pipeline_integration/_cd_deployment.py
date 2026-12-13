@@ -56,6 +56,7 @@ class Cluster:
     server: str
     kubeconfig: Path
     hosts: frozenset[str]
+    inventory: Path | None = None
     node_wait_seconds: float = 120
     settle_seconds: float = 60
 
@@ -71,6 +72,7 @@ DEVICE = Cluster(
     "https://k3s-orin:6443",
     Path("/run/secrets/cd-device-kubeconfig"),
     frozenset({"orin", "waffle", "burger"}),
+    Path("/run/secrets/cd-device-inventory"),
 )
 
 
@@ -467,7 +469,10 @@ def deployment_result(
             if evaluated is None
             else {
                 "manifest": evaluated.manifest,
-                "nodes": [item.model_dump(mode="json") for item in evaluated.nodes],
+                "nodes": [
+                    item.model_dump(mode="json", exclude_none=True)
+                    for item in evaluated.nodes
+                ],
             }
         ),
         "deployment-result.json",

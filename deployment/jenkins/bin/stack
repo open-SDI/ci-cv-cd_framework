@@ -9,6 +9,7 @@ project_name=${COMPOSE_PROJECT_NAME:-sdi-jenkins}
 prebuilt=
 cv_warm=true
 JENKINS_CD_DEVICE_KUBECONFIG_FILE=
+JENKINS_CD_DEVICE_INVENTORY_FILE=
 k3s_services='k3s-xycar k3s-burger k3s-waffle k3s-orin'
 
 fail() {
@@ -171,6 +172,17 @@ if [ "$action" = run-stage ]; then
         fail 'run-stage runs only the commit at local main; switch to main first'
 fi
 
+# The CD adapter checks a device cluster's nodes against the device inventory,
+# so a device stack names both files or neither.
+require_device_pair() {
+    if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] && [ -z "$JENKINS_CD_DEVICE_INVENTORY_FILE" ]; then
+        fail 'a device stack sets JENKINS_CD_DEVICE_INVENTORY_FILE as well as JENKINS_CD_DEVICE_KUBECONFIG_FILE; see deployment/jenkins/config/device-inventory.example.yaml'
+    fi
+    if [ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] && [ -n "$JENKINS_CD_DEVICE_INVENTORY_FILE" ]; then
+        fail 'JENKINS_CD_DEVICE_INVENTORY_FILE applies only to a device stack, whose controller.env sets JENKINS_CD_DEVICE_KUBECONFIG_FILE'
+    fi
+}
+
 if [ "$action" = setup ]; then
     local_config_directory=$(dirname "$config")
     install -d -m 700 "$local_config_directory"
@@ -178,6 +190,13 @@ if [ "$action" = setup ]; then
         install -m 600 "$root/config/controller.env.example" "$config"
         printf '%s\n' 'Created private scaffold configuration from the reviewed example.'
     else
+        while IFS='=' read -r key value; do
+            case "$key" in
+                JENKINS_CD_DEVICE_KUBECONFIG_FILE) JENKINS_CD_DEVICE_KUBECONFIG_FILE=$value ;;
+                JENKINS_CD_DEVICE_INVENTORY_FILE) JENKINS_CD_DEVICE_INVENTORY_FILE=$value ;;
+            esac
+        done < "$config"
+        require_device_pair
         printf '%s\n' 'Scaffold configuration already exists; no files changed.'
     fi
     exit 0
@@ -293,6 +312,7 @@ JENKINS_CV_AGENT_SECRET_FILE=
 JENKINS_CD_AGENT_SECRET_FILE=
 GITHUB_RUNNERS=
 JENKINS_CD_DEVICE_KUBECONFIG_FILE=
+JENKINS_CD_DEVICE_INVENTORY_FILE=
 
 while IFS='=' read -r key value; do
     case "$key" in
@@ -314,6 +334,7 @@ while IFS='=' read -r key value; do
         JENKINS_CD_AGENT_SECRET_FILE) JENKINS_CD_AGENT_SECRET_FILE=$value ;;
         GITHUB_RUNNERS) GITHUB_RUNNERS=$value ;;
         JENKINS_CD_DEVICE_KUBECONFIG_FILE) JENKINS_CD_DEVICE_KUBECONFIG_FILE=$value ;;
+        JENKINS_CD_DEVICE_INVENTORY_FILE) JENKINS_CD_DEVICE_INVENTORY_FILE=$value ;;
         *) fail "unknown configuration key: $key" ;;
     esac
 done < "$config"
@@ -420,6 +441,7 @@ export COMPOSE_PROFILES
 
 # A device stack is never started, so no GitHub-dispatched pipeline can reach
 # the robots; its CD runs only through run-stage.
+require_device_pair
 cluster_kind=virtual
 if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ]; then
     cluster_kind=device
@@ -715,8 +737,10 @@ case "$action" in
         done
         ;;
 esac
-[ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] || \
+if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ]; then
     validate_secret_file "$JENKINS_CD_DEVICE_KUBECONFIG_FILE"
+    validate_secret_file "$JENKINS_CD_DEVICE_INVENTORY_FILE"
+fi
 
 command -v docker >/dev/null 2>&1 || fail 'Docker Engine is required'
 command -v uv >/dev/null 2>&1 || fail 'uv is required'
@@ -747,6 +771,7 @@ export JENKINS_OPENAI_API_KEY_FILE
 export JENKINS_INTEGRATION_AGENT_SECRET_FILE JENKINS_CI_AGENT_SECRET_FILE
 export JENKINS_IMAGE_BUILD_AGENT_SECRET_FILE JENKINS_CV_AGENT_SECRET_FILE
 export JENKINS_CD_AGENT_SECRET_FILE JENKINS_CD_DEVICE_KUBECONFIG_FILE
+export JENKINS_CD_DEVICE_INVENTORY_FILE
 export JENKINS_COMPOSITION_AGENT_IMAGE JENKINS_IMAGE_BUILD_AGENT_IMAGE
 export JENKINS_CV_AGENT_IMAGE JENKINS_CD_AGENT_IMAGE
 export JENKINS_AGENT_NETWORK_INTERNAL
