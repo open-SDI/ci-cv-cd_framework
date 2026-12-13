@@ -1,7 +1,7 @@
 """CD's decisions without a cluster: gaps, the manifest, and the pass rule.
 
 The pod lists under data/cd-pods are `kubectl get pods -o json` output from a
-K3s v1.33.5 stand-in cluster, trimmed of addresses and bookkeeping fields.
+K3s v1.33.5 virtual cluster, trimmed of addresses and bookkeeping fields.
 """
 
 from __future__ import annotations

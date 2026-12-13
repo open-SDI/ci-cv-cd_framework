@@ -286,7 +286,7 @@ def deployment_result(
             "deployment_schema_id": "s-04-tc-03-c-05-deployment",
             "image_build_result_id": "s-04-tc-03-c-05-image-build",
             "domain_outcome": "failed" if failed else "succeeded",
-            "cluster_kind": "stand_in",
+            "cluster_kind": "virtual",
             "placements": records,
             "manifest": {"apiVersion": "v1", "kind": "List", "items": []},
         },

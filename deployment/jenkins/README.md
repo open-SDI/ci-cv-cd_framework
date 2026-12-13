@@ -9,7 +9,7 @@ executes one submitted run across those five agents: implemented composition,
 image build, CV, and CD. The image-build adapter uses a BuildKit
 builder and a pipeline registry, reachable only from the `image-build` agent.
 The CV adapter uses a `docker:dind` CV engine, reachable only from the `cv`
-agent. A four-node K3s stand-in cluster for CD runs beside them, and its API
+agent. A four-node K3s virtual cluster for CD runs beside them, and its API
 server is reachable only from the `cd` agent. Optional GitHub self-hosted runner
 services, one per repository, pick up the protected handoff job, reach the
 controller over an internal network, and reach GitHub only through their own
@@ -29,7 +29,7 @@ The tracked authority is:
 - `buildkit/buildkitd.toml`: the read-only builder configuration, see
   [Builder And Pipeline Registry](#builder-and-pipeline-registry).
 - `k3s/registries.yaml`: the read-only registry mirror of the K3s nodes, see
-  [K3s Stand-In Cluster](#k3s-stand-in-cluster).
+  [K3s Virtual Cluster](#k3s-virtual-cluster).
 - `runner/Dockerfile`: the GitHub Actions runner `2.337.0` image for the
   handoff runners, with the same Python runtime and locked production
   integration package as the agents.
@@ -245,7 +245,7 @@ deployment/jenkins/bin/stack stop
 builds the exact
 controller and five agent images and the runner and proxy images of every
 runner configured in `GITHUB_RUNNERS`, starts the controller, all five agents,
-the builder, the registry, the CV engine, a new K3s stand-in cluster, and those
+the builder, the registry, the CV engine, a new K3s virtual cluster, and those
 runners with their proxies, rejects an
 agent image that declares any volume, and waits for process health. It refuses
 a configured runner that is not registered and refuses while a runner executes
@@ -282,7 +282,7 @@ run `build` again. Runner and proxy images are still built.
 
 The always-on stack has 13 containers: the controller, the five agents,
 `buildkitd`, `registry`, `cv-engine` (see [CV Engine](#cv-engine)), and the
-four K3s nodes (see [K3s Stand-In Cluster](#k3s-stand-in-cluster)). Both
+four K3s nodes (see [K3s Virtual Cluster](#k3s-virtual-cluster)). Both
 builder images are pinned by digest in
 `deployment/installation.env` as `SDI_BUILDKIT_IMAGE` and `SDI_REGISTRY_IMAGE`.
 
@@ -340,9 +340,9 @@ by digest in `deployment/installation.env` as `SDI_CV_ENGINE_IMAGE`.
 - The smoke check pings the engine through the SDK from the `cv` agent and
   checks that no other agent resolves `cv-engine`.
 
-### K3s Stand-In Cluster
+### K3s Virtual Cluster
 
-CD's stand-in cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
+CD's virtual cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
 `deployment/installation.env` as `SDI_K3S_IMAGE`.
 
 - `k3s-xycar` is the server and also the node for the host `xycar`.

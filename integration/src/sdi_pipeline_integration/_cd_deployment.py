@@ -423,7 +423,7 @@ def deployment_result(
                 item.model_dump(mode="json") for item in inputs.source_inputs
             ],
             "domain_outcome": deployment_outcome(placements),
-            "cluster_kind": "stand_in",
+            "cluster_kind": "virtual",
             "placements": records,
         }
         | ({} if manifest is None else {"manifest": manifest}),

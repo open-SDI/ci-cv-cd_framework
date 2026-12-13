@@ -59,14 +59,14 @@ NODES_NOT_READY = Outcome(
     "failed",
     "not_evaluated",
     "dependency",
-    "The stand-in cluster had no Ready node for every placed host in time.",
+    "The virtual cluster had no Ready node for every placed host in time.",
 )
 CLUSTER_ERROR = Outcome(
     "cluster-error",
     "failed",
     "not_evaluated",
     "dependency",
-    "kubectl failed against the stand-in cluster.",
+    "kubectl failed against the virtual cluster.",
 )
 
 
@@ -78,7 +78,7 @@ class Cluster:
     settle_seconds: float = 60
 
 
-STAND_IN = Cluster("https://k3s-xycar:6443", Path("/etc/sdi/k3s/kubeconfig.yaml"))
+VIRTUAL = Cluster("https://k3s-xycar:6443", Path("/etc/sdi/k3s/kubeconfig.yaml"))
 
 
 class KubectlError(Exception):
@@ -402,4 +402,4 @@ def _outcome(result: DeploymentResult) -> Outcome | Succeeded:
             )
 
 
-main = serve("cd", partial(deploy, cluster=STAND_IN))
+main = serve("cd", partial(deploy, cluster=VIRTUAL))

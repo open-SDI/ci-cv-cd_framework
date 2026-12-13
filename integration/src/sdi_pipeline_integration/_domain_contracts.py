@@ -630,7 +630,7 @@ def deployment_outcome(
 
 
 class DeploymentResult(ContractModel):
-    """How CD deployed one composition to the stand-in cluster.
+    """How CD deployed one composition to the virtual cluster.
 
     The outcome is the attempt's domain outcome: not evaluated when a pipeline
     gap kept every placement off the cluster, failed when any placement broke
@@ -650,7 +650,7 @@ class DeploymentResult(ContractModel):
     profile_id: Slug
     source_inputs: Annotated[list[SourceInputDigest], ProducerInputs("cd")]
     domain_outcome: Literal["succeeded", "failed", "not_evaluated"]
-    cluster_kind: Literal["stand_in"]
+    cluster_kind: Literal["virtual"]
     placements: Annotated[list[PlacementRecord], Field(min_length=1)]
     manifest: dict[str, JsonValue] | SkipJsonSchema[None] = None
 

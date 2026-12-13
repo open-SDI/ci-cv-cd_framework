@@ -106,7 +106,7 @@ not copied console output.
 Composition is implemented: a configured model proposes compositions over the
 supplied service descriptions, and the integration package checks and ranks them.
 On Jenkins, image build pushes each composition's images and CV runs them in one
-headless Gazebo scenario, and CD deploys it to the stack's K3s stand-in cluster.
+headless Gazebo scenario, and CD deploys it to the stack's K3s virtual cluster.
 Locally, image build and CD are Fixtures. The following remain
 deferred and must not be claimed, inferred, or quietly added as maintenance:
 
