@@ -382,7 +382,7 @@ def test_publishes_the_preferred_stubbed_proposal(tmp_path: Path) -> None:
         blueprint["profile_basis"],
         deployment["profile_basis"],
         evidence["profile_basis"],
-    } == {"placeholder"}
+    } == {"declared"}
     _validate_bundle(tmp_path)
     assert STUB_KEY not in _bundle_text(tmp_path) + completed.stdout
 
