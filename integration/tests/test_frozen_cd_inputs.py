@@ -34,9 +34,18 @@ from sdi_pipeline_integration._yaml_input import (
 )
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
-C05_FROZEN = "runs/s-04/cd/c-05"
-C05_RUN_REQUEST = "runs/s-04/s-04-tc-03-c-05-fixture.yaml"
-C05_PROFILE = "profiles/s-04/waffle-jetson-arm64.yaml"
+FROZEN_COMBINATIONS = {
+    "C-05": (
+        "runs/s-04/cd/c-05",
+        "runs/s-04/s-04-tc-03-c-05-fixture.yaml",
+        "profiles/s-04/waffle-jetson-arm64.yaml",
+    ),
+    "C-06": (
+        "runs/s-04/cd/c-06",
+        "runs/s-04/s-04-tc-03-c-06-fixture.yaml",
+        "profiles/s-04/burger-jetson-arm64.yaml",
+    ),
+}
 FROZEN_SLOTS = tuple(
     name
     for name in EXPECTED_STAGE_INPUT_SLOTS["cd"]
@@ -133,8 +142,8 @@ def check_frozen_cd_inputs(root: Path, directory: str, run_request_path: str) ->
     )
 
 
-def _copy_c05(tmp_path: Path) -> Path:
-    for relative in (C05_FROZEN, C05_RUN_REQUEST, C05_PROFILE):
+def _copy_frozen(tmp_path: Path, combination: str) -> Path:
+    for relative in FROZEN_COMBINATIONS[combination]:
         source = REPOSITORY_ROOT / relative
         target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -145,28 +154,37 @@ def _copy_c05(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_c05_frozen_cd_inputs_hold_their_chain_and_the_live_profile() -> None:
+@pytest.mark.parametrize("combination", sorted(FROZEN_COMBINATIONS))
+def test_frozen_cd_inputs_hold_their_chain_and_the_live_profile(
+    combination: str,
+) -> None:
+    directory, run_request, _ = FROZEN_COMBINATIONS[combination]
     assert sorted(
-        path.name for path in (REPOSITORY_ROOT / C05_FROZEN).glob("*.json")
+        path.name for path in (REPOSITORY_ROOT / directory).glob("*.json")
     ) == sorted(SLOT_BY_NAME[name].file_name for name in FROZEN_SLOTS)
 
-    check_frozen_cd_inputs(REPOSITORY_ROOT, C05_FROZEN, C05_RUN_REQUEST)
+    check_frozen_cd_inputs(REPOSITORY_ROOT, directory, run_request)
 
 
-def test_a_changed_profile_fails_the_pinned_profile_hash(tmp_path: Path) -> None:
-    root = _copy_c05(tmp_path)
-    profile = root / C05_PROFILE
+@pytest.mark.parametrize("combination", sorted(FROZEN_COMBINATIONS))
+def test_a_changed_profile_fails_the_pinned_profile_hash(
+    tmp_path: Path, combination: str
+) -> None:
+    directory, run_request, profile_path = FROZEN_COMBINATIONS[combination]
+    root = _copy_frozen(tmp_path, combination)
+    profile = root / profile_path
     profile.write_bytes(profile.read_bytes() + b"# changed\n")
 
     with pytest.raises(InputError, match="pins a target profile other than"):
-        check_frozen_cd_inputs(root, C05_FROZEN, C05_RUN_REQUEST)
+        check_frozen_cd_inputs(root, directory, run_request)
 
 
 @pytest.mark.parametrize("slot", ["composition_blueprint", "deployment_schema"])
 def test_a_one_byte_change_fails_the_recorded_hash(tmp_path: Path, slot: str) -> None:
-    root = _copy_c05(tmp_path)
-    frozen = root / C05_FROZEN / SLOT_BY_NAME[slot].file_name
+    directory, run_request, _ = FROZEN_COMBINATIONS["C-05"]
+    root = _copy_frozen(tmp_path, "C-05")
+    frozen = root / directory / SLOT_BY_NAME[slot].file_name
     frozen.write_bytes(frozen.read_bytes() + b" ")
 
     with pytest.raises(InputError, match="was built from other bytes than"):
-        check_frozen_cd_inputs(root, C05_FROZEN, C05_RUN_REQUEST)
+        check_frozen_cd_inputs(root, directory, run_request)
