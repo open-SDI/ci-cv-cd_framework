@@ -107,24 +107,23 @@ def recognise(
     lines: list[str] = []
     for host, architecture in sorted(placed.items()):
         node = by_name[host]
-        if MACHINE_ID.fullmatch(node.machine_id) is None:
-            lines.append(
-                f"node {host} reported machine ID {node.machine_id[:64]!r}, "
-                "not 32 lowercase hex characters"
-            )
-        elif node.machine_id not in units:
-            lines.append(
-                f"node {host} reported machine ID {node.machine_id}, "
-                "which no unit in the device inventory has"
-            )
-        else:
-            name, unit = units[node.machine_id]
-            if unit.host == host:
+        match units.get(node.machine_id):
+            case (name, unit) if unit.host == host:
                 named[host] = name
-            else:
+            case (name, unit):
                 lines.append(
                     f"node {host} reported machine ID {node.machine_id}, which the "
                     f"device inventory gives unit {name} on host {unit.host}"
+                )
+            case None if MACHINE_ID.fullmatch(node.machine_id) is None:
+                lines.append(
+                    f"node {host} reported machine ID {node.machine_id[:64]!r}, "
+                    "not 32 lowercase hex characters"
+                )
+            case None:
+                lines.append(
+                    f"node {host} reported machine ID {node.machine_id}, "
+                    "which no unit in the device inventory has"
                 )
         if node.architecture != architecture:
             lines.append(
