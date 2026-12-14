@@ -484,6 +484,9 @@ layers `compose.device.yaml` onto `compose.yaml`. The override mounts the file i
 `cd-device-kubeconfig`, and maps `k3s-orin` to `192.168.77.2` in `cd` only. The
 CD adapter dials the device cluster at `https://k3s-orin:6443` exactly when
 `/run/secrets/cd-device-kubeconfig` exists, and the virtual cluster otherwise.
+When the file exists but is empty or unreadable, CD stops with
+`device-kubeconfig-unusable` before it calls the cluster, writes no result, and
+says which of the two it found.
 Without the key, the stack and its rendered Compose configuration are unchanged.
 
 A device stack also needs the device inventory, which names the physical units.

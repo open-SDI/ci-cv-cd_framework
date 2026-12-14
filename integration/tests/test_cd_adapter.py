@@ -343,6 +343,38 @@ def test_cd_a_mounted_device_kubeconfig_selects_the_device_cluster(
     assert _gaps(run) == [("cd-waffle", "blocked"), ("cd-xycar", "host-not-in-cluster")]
 
 
+@pytest.mark.parametrize(
+    ("written", "problem"),
+    [
+        (("", 0o600), "is empty"),
+        (("\n  \n", 0o600), "is empty"),
+        (("apiVersion: v1\n", 0o000), "is unreadable: PermissionError"),
+    ],
+    ids=["empty", "blank", "unreadable"],
+)
+def test_cd_an_unusable_device_kubeconfig_stops_before_any_deploy(
+    tmp_path: Path,
+    fake: _FakeCluster,
+    monkeypatch: pytest.MonkeyPatch,
+    written: tuple[str, int],
+    problem: str,
+) -> None:
+    contents, mode = written
+    kubeconfig = tmp_path / "cd-device-kubeconfig"
+    kubeconfig.write_text(contents)
+    kubeconfig.chmod(mode)
+    monkeypatch.setattr(_cd_adapter, "DEVICE", replace(DEVICE, kubeconfig=kubeconfig))
+
+    run = _stage(tmp_path).run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is None
+    assert run.response.execution_conclusion == "failed"
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.device-kubeconfig-unusable"
+    assert run.response.reason.summary == f"The device kubeconfig {problem}."
+
+
 def test_cd_without_a_device_kubeconfig_the_virtual_cluster_is_used(
     tmp_path: Path, fake: _FakeCluster, monkeypatch: pytest.MonkeyPatch
 ) -> None:
