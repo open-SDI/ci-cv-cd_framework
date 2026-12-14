@@ -1006,7 +1006,7 @@ for reference do
 done
 ' sh "$@") || fail "cannot query the pipeline registry of $project_name"
     [ -z "$missing" ] || \
-        fail "the pipeline registry of $project_name is missing $(printf '%s' "$missing" | tr '\n' ' ' | sed 's/ $//'); seed the frozen images with: deployment/jenkins/bin/frozen-images --project-name $project_name seed --result $frozen_result --archive DIR, where DIR is the archive that $frozen_inputs/provenance.md names"
+        fail "the pipeline registry of $project_name is missing $(printf '%s' "$missing" | tr '\n' ' '); seed the frozen images with: deployment/jenkins/bin/frozen-images --project-name $project_name seed --result $frozen_result --archive DIR, where DIR is the archive that $frozen_inputs/provenance.md names"
 }
 
 run_single_stage() {
