@@ -389,6 +389,8 @@ QEMU emulation.
 | `sdi.cd.failed` | succeeded | failed | domain | Deployment result |
 | `sdi.cd.not-evaluated` | succeeded | not evaluated | dependency | Deployment result |
 | `sdi.cd.nodes-not-ready` | failed | not evaluated | dependency | diagnostic |
+| `sdi.cd.node-identity-mismatch` | failed | not evaluated | dependency | diagnostic |
+| `sdi.cd.device-kubeconfig-unusable` | failed | not evaluated | dependency | diagnostic |
 | `sdi.cd.cluster-error` | failed | not evaluated | dependency | diagnostic |
 
 A failed deployment turns the run red, and a deployment that is not evaluated
