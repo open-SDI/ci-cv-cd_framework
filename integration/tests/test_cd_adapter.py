@@ -364,14 +364,8 @@ def test_cd_an_unusable_device_kubeconfig_stops_before_any_deploy(
     kubeconfig.write_text(contents)
     kubeconfig.chmod(mode)
     monkeypatch.setattr(_cd_adapter, "DEVICE", replace(DEVICE, kubeconfig=kubeconfig))
-    stage = CdStage(tmp_path / "stage", str(uuid.uuid4()))
-    stage.write(
-        ON_DEVICE,
-        [built(service_id, {"arm64": ARM64}) for service_id in ON_DEVICE],
-        profile="waffle-jetson-arm64",
-    )
 
-    run = stage.run(_cd_adapter.main)
+    run = _stage(tmp_path).run(_cd_adapter.main)
 
     assert fake.calls() == []
     assert run.evidence is None
