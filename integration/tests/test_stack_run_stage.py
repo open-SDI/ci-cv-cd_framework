@@ -53,6 +53,18 @@ case "$*" in
         for image do printf 'sha256:%s-%s\n' "${FAKE_IMAGE_ID:-1}" "$image"; done ;;
     'run --rm --network none --entrypoint id '*)
         printf '%s\n' "${FAKE_CONTAINER_UID:-$(id -u)}" ;;
+    'ps --filter label=com.docker.compose.project='*)
+        all='registry buildkitd cv-engine k3s-xycar k3s-burger k3s-waffle k3s-orin'
+        for service in ${FAKE_RUNNING-$all}; do
+            printf '%s %s-container\n' "$service" "$service"
+        done ;;
+    'exec registry-container sh -c '*)
+        shift 6
+        for ref do
+            case " ${FAKE_MISSING:-} " in
+                *" $ref "*) printf '%s\n' "$ref" ;;
+            esac
+        done ;;
     'compose '*' run --rm --no-deps -T --entrypoint kubectl cd '*)
         if [ -n "${FAKE_UNREACHABLE:-}" ]; then
             printf 'dial tcp 192.168.77.2:6443: i/o timeout\n' >&2
@@ -83,6 +95,10 @@ esac
 FAKE_UV = r"""#!/bin/sh
 case "$*" in
     *adapter-image*) printf 'docker.io/example/stage@sha256:%064d\n' 1 1 1 1 ;;
+    *" image-pins --result /"*/repository/runs/s-04/cd/c-05/image-build-result.json)
+        printf '%s\n' \
+            'sdi/nav2-localization sha256:a0 sha256:a1 sha256:a2' \
+            'sdi/nav2-navigation sha256:b0 sha256:b1 sha256:b2' ;;
     *) exit 2 ;;
 esac
 """
@@ -576,3 +592,95 @@ def test_a_device_stack_checks_no_namespaces_for_other_stages(
     assert completed.returncode == 0, completed.stderr
     assert not checkout.namespace_checks()
     assert len(checkout.stage_runs()) == 1
+
+
+@pytest.mark.parametrize(
+    ("stage", "stopped"),
+    [
+        ("image_build", "registry buildkitd"),
+        ("cv", "registry cv-engine"),
+        ("cd", "registry k3s-xycar k3s-burger k3s-waffle k3s-orin"),
+    ],
+)
+def test_refuses_a_stopped_stack(tmp_path: Path, stage: str, stopped: str) -> None:
+    checkout = _Checkout(tmp_path)
+
+    completed = checkout.run(
+        "--project-name", PROJECT, "run-stage", stage, *RUN_STAGE[2:], FAKE_RUNNING=""
+    )
+
+    assert _refused(completed, checkout) == (
+        f"stack: run-stage {stage} needs these services of the stack {PROJECT}"
+        f" running: {stopped}; start it with: deployment/jenkins/bin/stack"
+        f" --config {checkout.config} --project-name {PROJECT} start\n"
+    )
+    assert checkout.evidence() == []
+
+
+def test_names_only_the_stopped_services(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+
+    completed = checkout.run(
+        "--project-name", PROJECT, *RUN_CD, FAKE_RUNNING="registry k3s-xycar"
+    )
+
+    assert "running: k3s-burger k3s-waffle k3s-orin; start it with:" in _refused(
+        completed, checkout
+    )
+
+
+def test_refuses_cd_when_the_registry_lacks_a_frozen_digest(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+
+    completed = checkout.run(
+        "--project-name",
+        PROJECT,
+        *RUN_CD,
+        FAKE_MISSING="sdi/nav2-localization@sha256:a1 sdi/nav2-navigation@sha256:b0",
+    )
+
+    assert _refused(completed, checkout) == (
+        f"stack: the pipeline registry of {PROJECT} is missing"
+        " sdi/nav2-localization@sha256:a1 sdi/nav2-navigation@sha256:b0;"
+        " seed the frozen images with: deployment/jenkins/bin/frozen-images"
+        f" --project-name {PROJECT} seed"
+        f" --result {FROZEN_INPUTS}/image-build-result.json"
+        f" --archive DIR, where DIR is the archive that {FROZEN_INPUTS}/provenance.md"
+        " names\n"
+    )
+    assert checkout.evidence() == []
+
+
+def test_a_seeded_stack_runs_cd_after_checking_every_pin(tmp_path: Path) -> None:
+    checkout = _Checkout(tmp_path)
+
+    completed = checkout.run(
+        "--project-name", PROJECT, *RUN_CD, FAKE_CLUSTER_KIND="virtual"
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    [query] = [call for call in checkout.calls() if call.startswith("exec ")]
+    assert query.split()[-6:] == [
+        f"sdi/nav2-{service}@sha256:{letter}{index}"
+        for service, letter in (("localization", "a"), ("navigation", "b"))
+        for index in range(3)
+    ]
+    assert len(checkout.stage_runs()) == 1
+
+
+def test_a_device_stack_checks_neither_the_stack_nor_the_registry(
+    tmp_path: Path,
+) -> None:
+    checkout = _Checkout(tmp_path)
+    checkout.make_device()
+
+    completed = checkout.run(
+        "--project-name",
+        "sdi-cd-device",
+        *RUN_CD,
+        FAKE_CLUSTER_KIND="device",
+        FAKE_RUNNING="",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert not [call for call in checkout.calls() if call.startswith(("ps ", "exec "))]
