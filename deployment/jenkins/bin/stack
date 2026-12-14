@@ -959,7 +959,59 @@ EOF
     printf '%s\n' 'run-stage: no sdi-* namespaces left on the device cluster'
 }
 
+require_running_services() {
+    [ "$run_stage:$cluster_kind" != cd:device ] || return 0
+    case "$run_stage" in
+        image_build) needed='registry buildkitd' ;;
+        cv) needed='registry cv-engine' ;;
+        cd) needed="registry $k3s_services" ;;
+    esac
+    running=$(docker ps --filter "label=com.docker.compose.project=$project_name" \
+        --filter label=com.docker.compose.oneoff=False --filter status=running \
+        --format '{{.Label "com.docker.compose.service"}} {{.ID}}') || \
+        fail "cannot inspect the containers of the stack $project_name"
+    stopped=
+    for service in $needed; do
+        case "
+$running" in
+            *"
+$service "*) ;;
+            *) stopped="$stopped $service" ;;
+        esac
+    done
+    [ -z "$stopped" ] || \
+        fail "run-stage $run_stage needs these services of the stack $project_name running:$stopped; start it with: deployment/jenkins/bin/stack --config $config --project-name $project_name start"
+    registry_container=$(printf '%s\n' "$running" | sed -n 's/^registry //p')
+}
+
+require_frozen_images() {
+    [ "$run_stage:$cluster_kind" = cd:virtual ] || return 0
+    frozen_result=$frozen_inputs/image-build-result.json
+    pins=$(uv run --project "$repository_root/integration" --frozen --quiet \
+        sdi-integration image-pins --result "$repository_root/$frozen_result") || \
+        fail "cannot read the image pins of $frozen_result"
+    set --
+    while read -r repository digest platforms; do
+        for pinned in "$digest" $platforms; do
+            set -- "$@" "$repository@$pinned"
+        done
+    done <<EOF
+$pins
+EOF
+    missing=$(docker exec "$registry_container" sh -c '
+for reference do
+    wget -q --spider --header "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+        "http://127.0.0.1:5000/v2/${reference%@*}/manifests/${reference#*@}" 2>/dev/null ||
+        printf "%s\n" "$reference"
+done
+' sh "$@") || fail "cannot query the pipeline registry of $project_name"
+    [ -z "$missing" ] || \
+        fail "the pipeline registry of $project_name is missing $(printf '%s' "$missing" | tr '\n' ' '); seed the frozen images with: deployment/jenkins/bin/frozen-images --project-name $project_name seed --result $frozen_result --archive DIR, where DIR is the archive that $frozen_inputs/provenance.md names"
+}
+
 run_single_stage() {
+    require_running_services
+    require_frozen_images
     require_build_stamp
     run_image=$(agent_image "$run_service")
     container_uid=$(docker run --rm --network none --entrypoint id \

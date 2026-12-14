@@ -430,6 +430,14 @@ deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --p
   lives under `.claude/worktrees/`, or whose `.git` is owned by a uid other than
   the agent's. It also refuses when the agent images were not built from this
   checkout, so run `build` first, as for `--prebuilt`.
+- Before the Stage starts, it checks that the services the Stage reaches are
+  running: `registry` for every Stage, and also `buildkitd` for Image-build,
+  `cv-engine` for CV, and the four K3s nodes for CD. A virtual CD run also
+  checks that the pipeline registry holds every digest that the
+  `image-build-result.json` in `--frozen-inputs` pins. Each check fails within
+  seconds, names what is missing, and gives the `start` or `frozen-images seed`
+  command to run. A device CD run skips both checks, because a device stack is
+  never started.
 - The container mounts the checkout's `.git` read-only and the evidence
   directory read-write, and nothing else from the checkout. The Stage reads its
   committed inputs, and Image-build and CV their service repository, from the
