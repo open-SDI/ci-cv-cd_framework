@@ -790,13 +790,19 @@ def _device_run(
     return stage.run(serve("cd", partial(deploy, cluster=cluster)))
 
 
-def _refused_before_the_namespace(run: CdRun, fake: _FakeCluster) -> str:
+def _refused_before_the_namespace(
+    tmp_path: Path, fake: _FakeCluster, line: str, inventory: str | None = INVENTORY
+) -> None:
+    fake.refuse("create", "error: the fake device cluster takes no deployment")
+
+    run = _device_run(tmp_path, fake, inventory)
+
+    assert f"{line}\n" in run.diagnostic
     assert run.response.execution_conclusion == "failed"
     assert run.response.reason is not None
     assert run.response.reason.code == "sdi.cd.node-identity-mismatch"
     assert run.evidence is None
     assert "create" not in [call["argv"][7] for call in fake.calls()]
-    return run.diagnostic
 
 
 def test_cd_a_device_run_names_the_unit_behind_each_placed_host(
@@ -846,12 +852,12 @@ def test_cd_a_device_node_missing_from_the_inventory_stops_before_deploying(
 ) -> None:
     fake.answer(nodes=_device_nodes(waffle={"nodeInfo": {"machineID": "d" * 32}}))
 
-    run = _device_run(tmp_path, fake)
-
-    assert (
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
         f"node waffle reported machine ID {'d' * 32}, which no unit in the device "
-        "inventory has\n"
-    ) in _refused_before_the_namespace(run, fake)
+        "inventory has",
+    )
 
 
 def test_cd_a_device_node_on_another_units_machine_id_stops_before_deploying(
@@ -860,12 +866,13 @@ def test_cd_a_device_node_on_another_units_machine_id_stops_before_deploying(
     inventory = INVENTORY.replace("host: waffle", "host: xycar")
     fake.answer(nodes=_device_nodes())
 
-    run = _device_run(tmp_path, fake, inventory)
-
-    assert (
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
         f"node waffle reported machine ID {'b' * 32}, which the device inventory "
-        "gives unit waffle-01 on host xycar\n"
-    ) in _refused_before_the_namespace(run, fake)
+        "gives unit waffle-01 on host xycar",
+        inventory,
+    )
 
 
 def test_cd_a_device_node_of_another_architecture_stops_before_deploying(
@@ -873,11 +880,11 @@ def test_cd_a_device_node_of_another_architecture_stops_before_deploying(
 ) -> None:
     fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"architecture": "amd64"}}))
 
-    run = _device_run(tmp_path, fake)
-
-    assert (
-        "node orin reported architecture 'amd64', but the profile host orin is arm64\n"
-    ) in _refused_before_the_namespace(run, fake)
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        "node orin reported architecture 'amd64', but the profile host orin is arm64",
+    )
 
 
 def test_cd_two_device_nodes_sharing_a_machine_id_stop_before_deploying(
@@ -885,11 +892,11 @@ def test_cd_two_device_nodes_sharing_a_machine_id_stop_before_deploying(
 ) -> None:
     fake.answer(nodes=_device_nodes(burger={"nodeInfo": {"machineID": "b" * 32}}))
 
-    run = _device_run(tmp_path, fake)
-
-    assert (
-        f"node waffle shares machine ID {'b' * 32} with node burger\n"
-    ) in _refused_before_the_namespace(run, fake)
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        f"node waffle shares machine ID {'b' * 32} with node burger",
+    )
 
 
 def test_cd_two_device_nodes_sharing_a_host_label_stop_before_deploying(
@@ -897,11 +904,11 @@ def test_cd_two_device_nodes_sharing_a_host_label_stop_before_deploying(
 ) -> None:
     fake.answer(nodes=_device_nodes(burger={"labels": {"sdi/host": "orin"}}))
 
-    run = _device_run(tmp_path, fake)
-
-    assert (
-        "nodes burger, orin share the sdi/host label orin\n"
-    ) in _refused_before_the_namespace(run, fake)
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        "nodes burger, orin share the sdi/host label orin",
+    )
 
 
 @pytest.mark.parametrize(
@@ -912,12 +919,12 @@ def test_cd_a_device_machine_id_the_contract_rejects_is_a_mismatch_not_a_crash(
 ) -> None:
     fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"machineID": machine_id}}))
 
-    run = _device_run(tmp_path, fake)
-
-    assert (
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
         f"node orin reported machine ID {machine_id!r}, not 32 lowercase hex "
-        "characters\n"
-    ) in _refused_before_the_namespace(run, fake)
+        "characters",
+    )
 
 
 @pytest.mark.parametrize(
@@ -939,6 +946,4 @@ def test_cd_a_device_run_without_a_usable_inventory_stops_before_deploying(
 ) -> None:
     fake.answer(nodes=_device_nodes())
 
-    run = _device_run(tmp_path, fake, inventory)
-
-    assert f"{line}\n" in _refused_before_the_namespace(run, fake)
+    _refused_before_the_namespace(tmp_path, fake, line, inventory)
