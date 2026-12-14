@@ -609,9 +609,33 @@ def _outcome(result: DeploymentResult) -> Outcome | Succeeded:
             )
 
 
-def chosen_cluster() -> Cluster:
-    """Dial the device cluster exactly when the stack mounts its kubeconfig."""
-    return DEVICE if DEVICE.kubeconfig.is_file() else VIRTUAL
+def chosen_cluster() -> Cluster | Outcome:
+    if not DEVICE.kubeconfig.is_file():
+        return VIRTUAL
+    try:
+        content = DEVICE.kubeconfig.read_bytes()
+    except OSError as error:
+        return _unusable_device_kubeconfig(f"is unreadable: {type(error).__name__}")
+    if not content.strip():
+        return _unusable_device_kubeconfig("is empty")
+    return DEVICE
 
 
-main = serve("cd", lambda invocation: deploy(invocation, cluster=chosen_cluster()))
+def _unusable_device_kubeconfig(problem: str) -> Outcome:
+    return Outcome(
+        "device-kubeconfig-unusable",
+        "failed",
+        "not_evaluated",
+        "dependency",
+        f"The device kubeconfig {problem}.",
+    )
+
+
+def _deploy_on_chosen_cluster(invocation: Invocation) -> Verdict:
+    cluster = chosen_cluster()
+    if isinstance(cluster, Outcome):
+        return Verdict(cluster)
+    return deploy(invocation, cluster=cluster)
+
+
+main = serve("cd", _deploy_on_chosen_cluster)
