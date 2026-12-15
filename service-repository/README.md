@@ -13,6 +13,11 @@ recipe. An artifact's `route` is provenance only: it records where the artifact
 comes from and does not describe what a recipe builds. The recipe's `CMD` is the
 service's default process.
 
+An artifact's optional `targets:` lists the target IDs it is built for, such as
+`turtlebot3-burger`. Composition rejects a placement whose artifact lists
+targets that exclude the target profile's `target.target_id`. An artifact
+without `targets:` fits any target.
+
 CI reads this directory as a supplied read-only path and never writes it.
 Composition and Image-build Stage commands take it as `--service-repository`;
 the runtime copies every regular file in the service folders into the Stage's
