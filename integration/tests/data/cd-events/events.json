@@ -1,0 +1,967 @@
+{
+    "apiVersion": "v1",
+    "items": [
+        {
+            "action": "Binding",
+            "apiVersion": "v1",
+            "eventTime": "2026-12-13T11:09:43.611584Z",
+            "firstTimestamp": null,
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "513",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": null,
+            "message": "Successfully assigned sdi-recorded/rec-absent-5566ccb857-9mtg8 to xycar",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbaa4ca4f882",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "520",
+                "uid": "728daa43-62d6-40bc-9ae8-545d4432be5f"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "default-scheduler-ff5b9aff87ca",
+            "source": {},
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 3,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-absent}",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "516",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:26Z",
+            "message": "Pulling image \"registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbab3e6bf28b",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "589",
+                "uid": "7b8c3310-7cd2-41db-8a05-644bfeed693f"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 3,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-absent}",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "516",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:26Z",
+            "message": "Failed to pull image \"registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000\": rpc error: code = NotFound desc = failed to pull and unpack image \"registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000\": failed to resolve reference \"registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000\": registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000: not found",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbab4796a4e8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "591",
+                "uid": "9e9b5de3-7bf3-4720-8ffa-571bb57f7432"
+            },
+            "reason": "Failed",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 3,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-absent}",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "516",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:26Z",
+            "message": "Error: ErrImagePull",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbab4796e21e",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "592",
+                "uid": "e3afd6c6-dea4-404e-9290-7f7edcedfedf"
+            },
+            "reason": "Failed",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 4,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:48Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-absent}",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "516",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:50Z",
+            "message": "Back-off pulling image \"registry:5000/sdi/rec-absent@sha256:0000000000000000000000000000000000000000000000000000000000000000\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:48Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbab7730ed82",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "638",
+                "uid": "6b13529c-dc72-46c7-98f3-a5ce0d0aa087"
+            },
+            "reason": "BackOff",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 4,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:48Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-absent}",
+                "kind": "Pod",
+                "name": "rec-absent-5566ccb857-9mtg8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "516",
+                "uid": "38fa9199-7435-4ce3-b2e0-7266491222b9"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:50Z",
+            "message": "Error: ImagePullBackOff",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:48Z",
+                "name": "rec-absent-5566ccb857-9mtg8.18f0cbab77311651",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "640",
+                "uid": "d9b082e0-1747-4fc1-9fc8-a255034cea75"
+            },
+            "reason": "Failed",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "rec-absent-5566ccb857",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "510",
+                "uid": "e5b402aa-ef5c-425e-8db1-2fbbd70c39db"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Created pod: rec-absent-5566ccb857-9mtg8",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-absent-5566ccb857.18f0cbaa4c766394",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "518",
+                "uid": "a5d43e8c-10d3-4f46-be1b-a6a0254eec5d"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "rec-absent",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "504",
+                "uid": "5eb52e16-651f-42c2-9bc0-24cd6431d408"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Scaled up replica set rec-absent-5566ccb857 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-absent.18f0cbaa4c5486cf",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "511",
+                "uid": "655fb5d3-2c23-44ff-bd70-9f2ad911b136"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "action": "Binding",
+            "apiVersion": "v1",
+            "eventTime": "2026-12-13T11:09:43.599867Z",
+            "firstTimestamp": null,
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "499",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": null,
+            "message": "Successfully assigned sdi-recorded/rec-crash-78d556bd47-zq8zg to xycar",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbaa4bf238ed",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "505",
+                "uid": "74219d43-f5e5-43f7-b6e7-4f9c7ae62c03"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "default-scheduler-ff5b9aff87ca",
+            "source": {},
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Pulling image \"registry:5000/sdi/rec-crash@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbab3e058697",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "528",
+                "uid": "1f33f76c-988e-42bc-a1d3-cdcb5f8b4744"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Successfully pulled image \"registry:5000/sdi/rec-crash@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4\" in 178ms (178ms including waiting). Image size: 2212583 bytes.",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbab48a62f6f",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "535",
+                "uid": "5c4dc874-904e-447c-bdab-e5fb3b01e0ea"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 4,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:32Z",
+            "message": "Created container: rec-crash",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbab4944ac53",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "618",
+                "uid": "14026435-17f2-44e9-8c77-fdbc066a2e51"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 4,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:32Z",
+            "message": "Started container rec-crash",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbab4adaa6d8",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "619",
+                "uid": "64166003-b824-4e96-a3a2-ac117e411e37"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 3,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:48Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:32Z",
+            "message": "Container image \"registry:5000/sdi/rec-crash@sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4\" already present on machine",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:48Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbab7772b315",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "617",
+                "uid": "b1eee748-ba9e-4721-a91c-aba99292e691"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 5,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:49Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-crash}",
+                "kind": "Pod",
+                "name": "rec-crash-78d556bd47-zq8zg",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "503",
+                "uid": "20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:46Z",
+            "message": "Back-off restarting failed container rec-crash in pod rec-crash-78d556bd47-zq8zg_sdi-recorded(20d8bbc5-4944-4d6e-b0fa-5d8f31fc2092)",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:49Z",
+                "name": "rec-crash-78d556bd47-zq8zg.18f0cbabb424b0de",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "632",
+                "uid": "45ba12c4-6595-4eed-aa12-db2d482ccfc9"
+            },
+            "reason": "BackOff",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Warning"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "rec-crash-78d556bd47",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "493",
+                "uid": "df89968b-2c23-4596-aea0-40dbe858be06"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Created pod: rec-crash-78d556bd47-zq8zg",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-crash-78d556bd47.18f0cbaa4bb3d71e",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "500",
+                "uid": "121f6d2b-f990-40a9-a712-7214b6aa39f6"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "rec-crash",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "490",
+                "uid": "4cc8d18f-1bd8-4a5d-a341-be2bed7f328e"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Scaled up replica set rec-crash-78d556bd47 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-crash.18f0cbaa4b780d1d",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "495",
+                "uid": "9bc3932b-1da0-491d-b13c-6ccf21faa933"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "action": "Binding",
+            "apiVersion": "v1",
+            "eventTime": "2026-12-13T11:10:28.688860Z",
+            "firstTimestamp": null,
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "rec-present-7c8bbff6f6-vpk28",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "600",
+                "uid": "49481994-be02-4f46-afa3-af5a6aee9165"
+            },
+            "kind": "Event",
+            "lastTimestamp": null,
+            "message": "Successfully assigned sdi-recorded/rec-present-7c8bbff6f6-vpk28 to xycar",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:28Z",
+                "name": "rec-present-7c8bbff6f6-vpk28.18f0cbb4cb759cb4",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "605",
+                "uid": "ec9ed644-67fe-49da-8d47-9718048ad8fe"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "default-scheduler-ff5b9aff87ca",
+            "source": {},
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:10:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-present}",
+                "kind": "Pod",
+                "name": "rec-present-7c8bbff6f6-vpk28",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "603",
+                "uid": "49481994-be02-4f46-afa3-af5a6aee9165"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:29Z",
+            "message": "Container image \"registry:5000/sdi/rec-pause@sha256:7c38f24774e3cbd906d2d33c38354ccf787635581c122965132c9bd309754d4a\" already present on machine",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:29Z",
+                "name": "rec-present-7c8bbff6f6-vpk28.18f0cbb4e3b87a25",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "610",
+                "uid": "439764b9-6b6b-4138-8f02-c338fc9104b9"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:10:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-present}",
+                "kind": "Pod",
+                "name": "rec-present-7c8bbff6f6-vpk28",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "603",
+                "uid": "49481994-be02-4f46-afa3-af5a6aee9165"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:29Z",
+            "message": "Created container: rec-present",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:29Z",
+                "name": "rec-present-7c8bbff6f6-vpk28.18f0cbb4e477dd61",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "611",
+                "uid": "1613749a-4e6d-4904-9501-17fb38f33c84"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:10:29Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-present}",
+                "kind": "Pod",
+                "name": "rec-present-7c8bbff6f6-vpk28",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "603",
+                "uid": "49481994-be02-4f46-afa3-af5a6aee9165"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:29Z",
+            "message": "Started container rec-present",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:29Z",
+                "name": "rec-present-7c8bbff6f6-vpk28.18f0cbb4e7235810",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "612",
+                "uid": "7ffc6732-48d4-41f3-9a21-c4ae345e9f77"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:10:28Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "rec-present-7c8bbff6f6",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "597",
+                "uid": "f9a4dc07-4394-48a3-b14b-7d3bcd81ba15"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:28Z",
+            "message": "Created pod: rec-present-7c8bbff6f6-vpk28",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:28Z",
+                "name": "rec-present-7c8bbff6f6.18f0cbb4cb50f436",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "604",
+                "uid": "d765d801-52cd-4295-968f-19b7de5b5f2c"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:10:28Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "rec-present",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "596",
+                "uid": "445a06ce-6607-48f0-8467-31c587a0969d"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:10:28Z",
+            "message": "Scaled up replica set rec-present-7c8bbff6f6 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:10:28Z",
+                "name": "rec-present.18f0cbb4cb15aaf3",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "598",
+                "uid": "10fd445c-b8ac-41a8-9df1-5d097ff44e87"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "action": "Binding",
+            "apiVersion": "v1",
+            "eventTime": "2026-12-13T11:09:43.591054Z",
+            "firstTimestamp": null,
+            "involvedObject": {
+                "apiVersion": "v1",
+                "kind": "Pod",
+                "name": "rec-pulled-585478d896-g7ml5",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "489",
+                "uid": "bb34d3fb-2561-4391-ae2c-b4cce4639fe4"
+            },
+            "kind": "Event",
+            "lastTimestamp": null,
+            "message": "Successfully assigned sdi-recorded/rec-pulled-585478d896-g7ml5 to xycar",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-pulled-585478d896-g7ml5.18f0cbaa4b6bb6d3",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "497",
+                "uid": "3682f0e2-b058-419d-8eda-f9f9fe7f5de4"
+            },
+            "reason": "Scheduled",
+            "reportingComponent": "default-scheduler",
+            "reportingInstance": "default-scheduler-ff5b9aff87ca",
+            "source": {},
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-pulled}",
+                "kind": "Pod",
+                "name": "rec-pulled-585478d896-g7ml5",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "492",
+                "uid": "bb34d3fb-2561-4391-ae2c-b4cce4639fe4"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Pulling image \"registry:5000/sdi/rec-pause@sha256:7c38f24774e3cbd906d2d33c38354ccf787635581c122965132c9bd309754d4a\"",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-pulled-585478d896-g7ml5.18f0cbab3e0f5596",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "529",
+                "uid": "f63d9c46-e0de-4451-93c1-c91221efd619"
+            },
+            "reason": "Pulling",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-pulled}",
+                "kind": "Pod",
+                "name": "rec-pulled-585478d896-g7ml5",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "492",
+                "uid": "bb34d3fb-2561-4391-ae2c-b4cce4639fe4"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Successfully pulled image \"registry:5000/sdi/rec-pause@sha256:7c38f24774e3cbd906d2d33c38354ccf787635581c122965132c9bd309754d4a\" in 144ms (144ms including waiting). Image size: 317963 bytes.",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-pulled-585478d896-g7ml5.18f0cbab46b14556",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "531",
+                "uid": "5e208d5b-084f-4486-8e7b-3a4bb2028c3b"
+            },
+            "reason": "Pulled",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-pulled}",
+                "kind": "Pod",
+                "name": "rec-pulled-585478d896-g7ml5",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "492",
+                "uid": "bb34d3fb-2561-4391-ae2c-b4cce4639fe4"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Created container: rec-pulled",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-pulled-585478d896-g7ml5.18f0cbab479a544a",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "534",
+                "uid": "abbdd3a9-7e65-460c-8177-6faf3f9a1082"
+            },
+            "reason": "Created",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:47Z",
+            "involvedObject": {
+                "apiVersion": "v1",
+                "fieldPath": "spec.containers{rec-pulled}",
+                "kind": "Pod",
+                "name": "rec-pulled-585478d896-g7ml5",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "492",
+                "uid": "bb34d3fb-2561-4391-ae2c-b4cce4639fe4"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:47Z",
+            "message": "Started container rec-pulled",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:47Z",
+                "name": "rec-pulled-585478d896-g7ml5.18f0cbab4ac02178",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "537",
+                "uid": "f5fa1614-7a47-4f2e-b67d-804e10d57b6b"
+            },
+            "reason": "Started",
+            "reportingComponent": "kubelet",
+            "reportingInstance": "xycar",
+            "source": {
+                "component": "kubelet",
+                "host": "xycar"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "ReplicaSet",
+                "name": "rec-pulled-585478d896",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "486",
+                "uid": "a22434c7-22aa-42b7-9035-400a3cdaaab6"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Created pod: rec-pulled-585478d896-g7ml5",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-pulled-585478d896.18f0cbaa4b4bba60",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "496",
+                "uid": "9e788cd3-e058-4809-aea6-d805935cca2a"
+            },
+            "reason": "SuccessfulCreate",
+            "reportingComponent": "replicaset-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "replicaset-controller"
+            },
+            "type": "Normal"
+        },
+        {
+            "apiVersion": "v1",
+            "count": 1,
+            "eventTime": null,
+            "firstTimestamp": "2026-12-13T11:09:43Z",
+            "involvedObject": {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "name": "rec-pulled",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "485",
+                "uid": "cbe9163e-8ae9-4270-8135-910dbe13e005"
+            },
+            "kind": "Event",
+            "lastTimestamp": "2026-12-13T11:09:43Z",
+            "message": "Scaled up replica set rec-pulled-585478d896 from 0 to 1",
+            "metadata": {
+                "creationTimestamp": "2026-12-13T11:09:43Z",
+                "name": "rec-pulled.18f0cbaa4b260313",
+                "namespace": "sdi-recorded",
+                "resourceVersion": "487",
+                "uid": "ea526441-1f1c-4c5f-b967-ea0728a087ea"
+            },
+            "reason": "ScalingReplicaSet",
+            "reportingComponent": "deployment-controller",
+            "reportingInstance": "",
+            "source": {
+                "component": "deployment-controller"
+            },
+            "type": "Normal"
+        }
+    ],
+    "kind": "List",
+    "metadata": {
+        "resourceVersion": ""
+    }
+}

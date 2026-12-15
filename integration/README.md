@@ -32,7 +32,7 @@ When those tests are selected and the engine or registry does not answer, the
 session stops with a non-zero exit before any test runs.
 
 Tests marked `k3s` run the CD adapter, `sdi-cd-adapter`, from the host against
-a K3s stand-in cluster built from the K3s services in
+a K3s virtual cluster built from the K3s services in
 `deployment/jenkins/compose.yaml`. They use the host `kubectl`, and they copy
 their images into the cluster's registry with `docker buildx imagetools`. Set
 `SDI_K3S_SERVER_URL` to the API server, `SDI_K3S_KUBECONFIG` to a kubeconfig
@@ -93,7 +93,7 @@ requires `--service-repository` for composition, image-build and CV, rejects
 rejects all three for CD. `execute-jenkins-stage` takes no
 `--service-repository`: a Stage granted the service repository reads
 `service-repository/` from the checked-out commit, and only composition accepts
-the other two. `dispatch-local` runs both
+the other two. `dispatch-local` runs all four
 Stages, so it always requires `--service-repository`. The Jenkins preflight
 takes only `--composition-config` and `--generator`, to check the config's key
 names, and `finalize-jenkins-run` takes none of them.
@@ -119,6 +119,19 @@ generator's name and settings, and the shared discovery settings. The committed
 `qwen` generator is a self-hosted endpoint that keeps live tests cheap; it is not
 a product choice. Discovery still embeds with OpenAI, so a qwen run also needs
 `OPENAI_API_KEY`.
+
+`execute-stage --frozen-inputs DIR` runs a Stage without the Stages that
+produce its other inputs. `DIR` is a repository directory read at the resolved
+commit. It fills each granted Stage-produced slot from the file the slot
+registry names: `composition-blueprint.json`, `deployment-schema.json`, or
+`image-build-result.json`. The runtime reads only the files the Stage is
+granted, so an image-build run ignores `image-build-result.json`. Each file
+passes the same contract validation and sensitive-material check as an accepted
+Stage output. Its `evidence_basis` is the input's producer mode, and it has no
+producer outcome, so an implemented Stage runs on a hand-written `fixture`
+blueprint. A missing granted file stops the run, and composition, which is
+granted no Stage-produced slot, rejects the flag. The target profile still comes
+from the run request.
 
 The adapter process exposes only:
 
@@ -303,8 +316,8 @@ the first mission step that failed or timed out.
 
 | Outcome code | Execution | Domain outcome | Category | Published |
 | --- | --- | --- | --- | --- |
-| `sdi.cv.succeeded` | succeeded | succeeded | no reason | Validation evidence |
-| `sdi.cv.failed` | succeeded | failed | domain | Validation evidence |
+| `sdi.cv.succeeded` | succeeded | succeeded | no reason | Validation evidence, sim recording |
+| `sdi.cv.failed` | succeeded | failed | domain | Validation evidence, sim recording |
 | `sdi.cv.not-evaluated` | succeeded | not evaluated | dependency | Validation evidence |
 | `sdi.cv.engine-unreachable` | failed | not evaluated | dependency | diagnostic |
 | `sdi.cv.pull-failed` | failed | not evaluated | dependency | diagnostic |
@@ -330,13 +343,18 @@ participation, the message counts, the topic-constant check, and the ROS graph
 grouped by publisher set. Log tails of the containers that explain the outcome
 share the space that is left.
 
+When the scenario runs to the end, CV also attaches `sim-recording.mp4`
+(`sdi.sim-recording/v1`, at most 64 MiB), a video of the run. The attachment is
+optional. A failed recording does not change the verdict, and no later Stage
+reads it.
+
 Locally, CV never runs. After a successful composition it is blocked, and the
 Fixture chain's output makes it skip with `sdi.dependency.fixture-evidence`.
 
 ## CD Adapter
 
 `sdi-cd-adapter` runs only in Jenkins, on the `cd` agent, against the stack's
-K3s stand-in cluster at `https://k3s-xycar:6443`. It reads the kubeconfig that
+K3s virtual cluster at `https://k3s-xycar:6443`. It reads the kubeconfig that
 the K3s server writes into the volume mounted at `/etc/sdi/k3s`. It deploys one
 composition in one attempt. A failed CV verdict skips CD, and a CV that did not
 evaluate the composition lets CD run.
@@ -371,6 +389,8 @@ QEMU emulation.
 | `sdi.cd.failed` | succeeded | failed | domain | Deployment result |
 | `sdi.cd.not-evaluated` | succeeded | not evaluated | dependency | Deployment result |
 | `sdi.cd.nodes-not-ready` | failed | not evaluated | dependency | diagnostic |
+| `sdi.cd.node-identity-mismatch` | failed | not evaluated | dependency | diagnostic |
+| `sdi.cd.device-kubeconfig-unusable` | failed | not evaluated | dependency | diagnostic |
 | `sdi.cd.cluster-error` | failed | not evaluated | dependency | diagnostic |
 
 A failed deployment turns the run red, and a deployment that is not evaluated
@@ -414,7 +434,7 @@ six-combination verdict.
 
 ## Jenkins Pipeline Operations
 
-The root `Jenkinsfile` composes six public CLI operations rather than parsing or
+The root `Jenkinsfile` composes seven public CLI operations rather than parsing or
 constructing contracts in Groovy:
 
 - `preflight-jenkins-run` takes `--integration-node` and
@@ -429,7 +449,8 @@ constructing contracts in Groovy:
   for its own agent. It then reconstructs prior accepted attempts from bounded
   Jenkins stashes, validates every transferred byte, and executes the Stage's
   reviewed Jenkins descriptor from the Stage registry on its matching immutable
-  agent under the work limit of the Stage's grant. An expired run deadline
+  agent under the work limit of the Stage's grant. `--work-limit-seconds` can
+  lower that limit, but not below the grant's minimum. An expired run deadline
   returns control without launching an adapter so integration-owned
   finalization can create the typed skip.
 - `attempt-allows-continuation` derives whether another Domain Stage may run.
@@ -465,8 +486,14 @@ uv run --project integration sdi-integration jenkinsfile --write --jenkinsfile J
 `jenkinsfile --check` fails while the block is stale, and `scripts/verify` runs
 it beside the schema and Stage-profile checks. `adapter-image --repository .
 --stage STAGE`, repeated once per Stage, prints the runtime image of each
-Stage's Jenkins adapter descriptor, one per line in argument order; `bin/stack`
-selects the agent images with it.
+Stage's Jenkins adapter descriptor, one per line in argument order;
+`deployment/jenkins/bin/stack` selects the agent images with it.
+`image-pins --result PATH` prints each built image of one Image-build result,
+sorted by repository, as one line: the repository, the top-level digest, and
+the per-platform digests in the record's order. It skips failed placements and
+exits with status 2 when the result is missing or invalid or has no built
+image, as a Fixture result does. `deployment/jenkins/bin/frozen-images` reads
+the pins with it.
 
 These commands are pipeline-facing primitives. Operators submit only through the
 fixed Jenkins job; they do not manually coordinate the primitives or reuse their
@@ -564,6 +591,22 @@ The helper prints each exact run URL before waiting and stops on failed or
 cancelled integration. It does not introduce a batch record or KPI
 interpretation. See `docs/pipeline-integration-trigger.md` for all UI, CLI, and
 REST trigger and retrieval procedures.
+
+## Other Commands
+
+These commands check generated files, validate inputs, or run one composition
+step outside a Stage:
+
+| Command | What it does | Key flags |
+| --- | --- | --- |
+| `schemas` | Writes or checks the generated input contract schemas. | `--check` or `--write`, `--directory` (default `schemas`) |
+| `stage-profiles` | Writes or checks the Stage profiles rendered from the slot registry. | `--check` or `--write`, `--directory` (default `stage-profiles`) |
+| `check-events` | Checks the pipeline events in a console log against a golden or a real run. See [Pipeline events](../docs/pipeline-events.md). | `console`, `--golden NAME` or `--real-run`, `--goldens` |
+| `validate-installation` | Validates every tracked source against the installation authority. | `--repository`, `--installation` |
+| `validate-service-repository` | Validates the `SDI.md` of every service folder and prints each path, `service_id`, and SHA-256 as JSON. | `--service-repository` |
+| `stage-status` | Prints each Stage's Jenkins and local implementation mode. | `--repository` |
+| `assess-proposals` | Checks and ranks composition proposals against a service repository and prints the assessment as JSON. | `--service-repository`, `--target-profile`, `--requirements-specification`, `--proposals` |
+| `generate-proposals` | Asks the configured model for composition proposals and writes them and their evidence. | `--service-repository`, `--target-profile`, `--requirements-specification`, `--composition-config`, `--generator`, `--output`, `--evidence` |
 
 ## Settled Failure Semantics
 

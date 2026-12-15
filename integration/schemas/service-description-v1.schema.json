@@ -76,6 +76,16 @@
             }
           ],
           "title": "Route"
+        },
+        "targets": {
+          "items": {
+            "maxLength": 63,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
         }
       },
       "required": [

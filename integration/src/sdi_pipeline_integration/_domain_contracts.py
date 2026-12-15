@@ -527,6 +527,10 @@ PinnedImage = Annotated[
         pattern=r"^registry:5000/sdi/[a-z][a-z0-9]*(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}$",
     ),
 ]
+ClusterKind = Literal["virtual", "device"]
+MachineId = Annotated[
+    str, StringConstraints(strict=True, pattern=r"^(?:[0-9a-f]{32})?$")
+]
 PodPhase = Literal["Pending", "Running", "Succeeded", "Failed", "Unknown"]
 DeploymentGap = Literal[
     "unresolved-placement",
@@ -618,6 +622,28 @@ PlacementRecord = Annotated[
 ]
 
 
+class NodeIdentity(ContractModel):
+    """What the kubelet of a placed host's node reported about its machine.
+
+    The machine ID is the OS install's /etc/machine-id, so it follows an SD
+    card between boards. A virtual node reports it empty. A device node also
+    names its unit, the device inventory's name for the physical machine.
+    """
+
+    host: Slug
+    unit: Slug | SkipJsonSchema[None] = None
+    machine_id: MachineId
+    os_image: NonBlank
+    kernel_version: NonBlank
+    architecture: NonBlank
+    kubelet_version: NonBlank
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_explicit_unknowns(cls, data: object) -> object:
+        return reject_explicit_nulls(data, ("unit",))
+
+
 def deployment_outcome(
     placements: Sequence[PlacementRecord],
 ) -> Literal["succeeded", "failed", "not_evaluated"]:
@@ -630,12 +656,15 @@ def deployment_outcome(
 
 
 class DeploymentResult(ContractModel):
-    """How CD deployed one composition to the stand-in cluster.
+    """How CD deployed one composition to the cluster that cluster_kind names.
 
     The outcome is the attempt's domain outcome: not evaluated when a pipeline
     gap kept every placement off the cluster, failed when any placement broke
     the pass rule, and succeeded otherwise. The manifest is the Kubernetes
-    v1 List CD applied, recorded whenever it reached the cluster.
+    v1 List CD applied, recorded whenever it reached the cluster. The nodes
+    name the machine behind each placed host and are recorded with it; a
+    result stored before CD recorded nodes holds a manifest alone. A device
+    result names the unit and machine ID of every placed host's node.
     """
 
     schema_version: Literal["sdi.deployment-result/v1"]
@@ -650,14 +679,15 @@ class DeploymentResult(ContractModel):
     profile_id: Slug
     source_inputs: Annotated[list[SourceInputDigest], ProducerInputs("cd")]
     domain_outcome: Literal["succeeded", "failed", "not_evaluated"]
-    cluster_kind: Literal["stand_in"]
+    cluster_kind: ClusterKind
     placements: Annotated[list[PlacementRecord], Field(min_length=1)]
     manifest: dict[str, JsonValue] | SkipJsonSchema[None] = None
+    nodes: list[NodeIdentity] | SkipJsonSchema[None] = None
 
     @model_validator(mode="before")
     @classmethod
     def reject_explicit_unknowns(cls, data: object) -> object:
-        return reject_explicit_nulls(data, ("manifest",))
+        return reject_explicit_nulls(data, ("manifest", "nodes"))
 
     @model_validator(mode="after")
     def validate_outcome(self) -> Self:
@@ -677,11 +707,37 @@ class DeploymentResult(ContractModel):
         if bool(undeployed) == (self.manifest is not None):
             msg = "a result holds a manifest exactly when it was evaluated"
             raise ValueError(msg)
+        if self.nodes is not None:
+            if self.manifest is None:
+                msg = "a result holds nodes only when it was evaluated"
+                raise ValueError(msg)
+            hosts = [item.host for item in self.nodes]
+            _require_unique(hosts, "node host")
+            if set(hosts) != {item.host for item in self.placements}:
+                msg = "nodes name exactly the placed hosts"
+                raise ValueError(msg)
+        self._validate_units()
         outcome = deployment_outcome(self.placements)
         if self.domain_outcome != outcome:
             msg = f"placements make the domain outcome {outcome}"
             raise ValueError(msg)
         return self
+
+    def _validate_units(self) -> None:
+        nodes = self.nodes or []
+        if self.cluster_kind == "virtual":
+            if any(item.unit is not None for item in nodes):
+                msg = "only a device result names units"
+                raise ValueError(msg)
+            return
+        if self.manifest is not None and (
+            self.nodes is None
+            or any(item.unit is None or not item.machine_id for item in nodes)
+        ):
+            msg = "a device result names the unit and machine ID of every placed host"
+            raise ValueError(msg)
+        _require_unique([item.unit or "" for item in nodes], "node unit")
+        _require_unique([item.machine_id for item in nodes], "node machine_id")
 
 
 class EvidenceDescription(ContractModel):

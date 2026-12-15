@@ -2,29 +2,40 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
 from dataclasses import dataclass, replace
-from functools import partial
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
 from ._adapter_kit import SUCCEEDED, Outcome, Verdict, serve
 from ._cd_deployment import (
+    DEVICE,
     HOST_LABEL,
     SERVICE_LABEL,
+    VIRTUAL,
     CdInputs,
+    Evaluated,
     Gap,
     deployment_result,
     judge,
     manifest_yaml,
     pin,
     render,
+)
+from ._cd_inventory import (
+    InventoryError,
+    Mismatch,
+    Reported,
+    load_inventory,
+    recognise,
 )
 from ._contracts import TargetExecutionProfile
 from ._domain_contracts import (
@@ -33,6 +44,7 @@ from ._domain_contracts import (
     DeploymentSchema,
     FailedPlacement,
     ImageBuildResult,
+    NodeIdentity,
     SourceInputDigest,
     UndeployedPlacement,
 )
@@ -44,7 +56,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from ._adapter_kit import Diagnostic, Invocation, Succeeded
-    from ._cd_deployment import Manifest, Pin
+    from ._cd_deployment import Cluster, Manifest, Pin
     from ._domain_contracts import DeploymentResult, PlacementRecord
 
 KUBECTL_TIMEOUT_SECONDS = 20
@@ -53,32 +65,31 @@ TEARDOWN_MARGIN_SECONDS = 2 * KUBECTL_TIMEOUT_SECONDS + EVIDENCE_SECONDS
 POLL_SECONDS = 2
 STARTING = frozenset({"", "ContainerCreating", "PodInitializing"})
 WORK_LIMIT_DETAIL = "the work limit ran out before the settle window ended"
+PULLED = re.compile(r'Successfully pulled image "[^"]*" in (\S+)')
+PRESENT = 'Container image "'
+UNDATED = datetime.max.replace(tzinfo=UTC)
 
 NODES_NOT_READY = Outcome(
     "nodes-not-ready",
     "failed",
     "not_evaluated",
     "dependency",
-    "The stand-in cluster had no Ready node for every placed host in time.",
+    "The cluster had no Ready node for every placed host in time.",
+)
+NODE_IDENTITY_MISMATCH = Outcome(
+    "node-identity-mismatch",
+    "failed",
+    "not_evaluated",
+    "dependency",
+    "A node selected to host a service is not a unit the device inventory names.",
 )
 CLUSTER_ERROR = Outcome(
     "cluster-error",
     "failed",
     "not_evaluated",
     "dependency",
-    "kubectl failed against the stand-in cluster.",
+    "kubectl failed against the cluster.",
 )
-
-
-@dataclass(frozen=True)
-class Cluster:
-    server: str
-    kubeconfig: Path
-    node_wait_seconds: float = 120
-    settle_seconds: float = 60
-
-
-STAND_IN = Cluster("https://k3s-xycar:6443", Path("/etc/sdi/k3s/kubeconfig.yaml"))
 
 
 class KubectlError(Exception):
@@ -148,6 +159,7 @@ class _Kubernetes(BaseModel):
 
 
 class _Metadata(_Kubernetes):
+    name: str = ""
     labels: dict[str, str] = {}
 
 
@@ -184,12 +196,56 @@ class _List(_Kubernetes):
     items: list[_Object]
 
 
+class _NodeInfo(BaseModel):
+    """Kubernetes spells these IDs in capitals, which to_camel would miss."""
+
+    model_config = ConfigDict(frozen=True)
+
+    machine_id: str = Field(alias="machineID")
+    os_image: str = Field(alias="osImage")
+    kernel_version: str = Field(alias="kernelVersion")
+    architecture: str
+    kubelet_version: str = Field(alias="kubeletVersion")
+
+
+class _NodeStatus(_Kubernetes):
+    conditions: list[_Condition] = []
+    node_info: _NodeInfo
+
+
+class _Node(_Kubernetes):
+    metadata: _Metadata
+    status: _NodeStatus
+
+
+class _Nodes(_Kubernetes):
+    items: list[_Node]
+
+
+class _InvolvedObject(_Kubernetes):
+    kind: str = ""
+    name: str = ""
+
+
+class _Event(_Kubernetes):
+    involved_object: _InvolvedObject
+    reason: str = ""
+    message: str = ""
+    first_timestamp: datetime | None = None
+    event_time: datetime | None = None
+
+
+class _Events(_Kubernetes):
+    items: list[_Event]
+
+
 def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
     diagnostic = invocation.diagnostic
+    diagnostic.fact("cluster_kind", cluster.kind)
     inputs = _read(invocation)
-    pins = pin(inputs)
+    pins = pin(inputs, cluster)
     if isinstance(pins, Gap):
-        return _verdict(diagnostic, deployment_result(inputs, pins.placements))
+        return _verdict(diagnostic, deployment_result(inputs, cluster, pins.placements))
     manifest = _as_published(render(pins))
     deadline = invocation.deadline_monotonic - TEARDOWN_MARGIN_SECONDS
     namespace = f"sdi-{invocation.request.correlation.execution_id}"
@@ -201,16 +257,9 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
     with tempfile.TemporaryDirectory(prefix="sdi-cd-") as scratch:
         kubectl = Kubectl(binary, cluster, Path(scratch), deadline)
         ending = replace(kubectl, deadline=invocation.deadline_monotonic)
-        waited = time.monotonic()
-        until = min(deadline, waited + cluster.node_wait_seconds)
-        hosts = {item.host for item in pins}
-        if not _nodes_ready(replace(kubectl, deadline=until), hosts):
-            diagnostic.line(
-                f"no Ready node for every placed host after "
-                f"{round(time.monotonic() - waited)} s"
-            )
-            return Verdict(NODES_NOT_READY)
-        diagnostic.line(f"nodes Ready after {round(time.monotonic() - waited)} s")
+        nodes = _placed_nodes(kubectl, cluster, inputs, pins, diagnostic)
+        if isinstance(nodes, Outcome):
+            return Verdict(nodes)
         try:
             kubectl("create", "namespace", namespace)
             kubectl("apply", "-n", namespace, "-f", "-", stdin=manifest_yaml(manifest))
@@ -220,7 +269,9 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
             if held:
                 time.sleep(cluster.settle_seconds)
                 diagnostic.line(f"settled for {cluster.settle_seconds:g} s")
-            records = judge(pins, ending("get", "pods", "-n", namespace, "-o", "json"))
+            pods = ending("get", "pods", "-n", namespace, "-o", "json")
+            records = judge(pins, pods)
+            _report_pulls(kubectl, namespace, pins, pods, diagnostic)
             if starting:
                 diagnostic.line(
                     "the work limit ran out in the wait for Running pods: "
@@ -238,7 +289,8 @@ def deploy(invocation: Invocation, *, cluster: Cluster) -> Verdict:
             _delete(ending, namespace, diagnostic)
     if not held:
         records = tuple(_cut(item, starting) for item in records)
-    return _verdict(diagnostic, deployment_result(inputs, records, manifest))
+    evaluated = Evaluated(manifest, nodes)
+    return _verdict(diagnostic, deployment_result(inputs, cluster, records, evaluated))
 
 
 def _as_published(manifest: Manifest) -> Manifest:
@@ -272,31 +324,129 @@ def _read(invocation: Invocation) -> CdInputs:
     )
 
 
-def _nodes_ready(kubectl: Kubectl, hosts: set[str]) -> bool:
-    while not hosts <= _ready_hosts(kubectl):
-        if time.monotonic() + POLL_SECONDS > kubectl.deadline:
-            return False
-        time.sleep(POLL_SECONDS)
-    return True
-
-
-def _ready_hosts(kubectl: Kubectl) -> set[str]:
-    """Hosts with a Ready node; a cluster that does not answer has none yet."""
-    try:
-        nodes = _List.model_validate_json(
-            kubectl("get", "nodes", "-l", HOST_LABEL, "-o", "json")
-        ).items
-    except (KubectlError, ValidationError):
-        return set()
-    return {
-        node.metadata.labels[HOST_LABEL]
-        for node in nodes
-        if HOST_LABEL in node.metadata.labels
-        and any(
-            item.type == "Ready" and item.status == "True"
-            for item in node.status.conditions
+def _placed_nodes(
+    kubectl: Kubectl,
+    cluster: Cluster,
+    inputs: CdInputs,
+    pins: Sequence[Pin],
+    diagnostic: Diagnostic,
+) -> list[NodeIdentity] | Outcome:
+    """Wait for each placed host's node, then name the machine behind it."""
+    waited = time.monotonic()
+    until = min(kubectl.deadline, waited + cluster.node_wait_seconds)
+    hosts = {item.host for item in pins}
+    read = _ready_nodes(replace(kubectl, deadline=until), hosts, diagnostic)
+    if read is None:
+        diagnostic.line(
+            f"no Ready node for every placed host after "
+            f"{round(time.monotonic() - waited)} s"
         )
-    }
+        return NODES_NOT_READY
+    diagnostic.line(f"nodes Ready after {round(time.monotonic() - waited)} s")
+    nodes = _identities(read, hosts, inputs, cluster, diagnostic)
+    if isinstance(nodes, Mismatch):
+        for line in nodes.lines:
+            diagnostic.line(line)
+        return NODE_IDENTITY_MISMATCH
+    return nodes
+
+
+def _ready_nodes(
+    kubectl: Kubectl, hosts: set[str], diagnostic: Diagnostic
+) -> list[_Node] | None:
+    """Wait for a Ready node named after every host; a silent cluster has none yet.
+
+    The one read that proves readiness also carries each node's identity. It
+    returns every labelled node, since keying them by name would hide two
+    nodes that share a label.
+    """
+    while True:
+        error = ""
+        try:
+            nodes = _Nodes.model_validate_json(
+                kubectl("get", "nodes", "-l", HOST_LABEL, "-o", "json")
+            ).items
+        except KubectlError as caught:
+            nodes, error = [], str(caught)
+        except ValidationError:
+            nodes, error = [], "kubectl get nodes printed no node list"
+        ready = {
+            node.metadata.name: node
+            for node in nodes
+            if HOST_LABEL in node.metadata.labels
+            and any(
+                item.type == "Ready" and item.status == "True"
+                for item in node.status.conditions
+            )
+        }
+        if hosts <= ready.keys():
+            return nodes
+        if time.monotonic() + POLL_SECONDS > kubectl.deadline:
+            if error:
+                diagnostic.line(f"the last node read failed: {error}")
+            return None
+        time.sleep(POLL_SECONDS)
+
+
+def _identities(
+    read: Sequence[_Node],
+    hosts: set[str],
+    inputs: CdInputs,
+    cluster: Cluster,
+    diagnostic: Diagnostic,
+) -> list[NodeIdentity] | Mismatch:
+    """Name each placed host's node, checked against the inventory when there is one.
+
+    The check reads the raw machine ID, so a kubelet whose ID the contract
+    rejects is a mismatch rather than a crash.
+    """
+    by_name = {node.metadata.name: node for node in read}
+    units: dict[str, str] = {}
+    if cluster.inventory is not None:
+        try:
+            inventory = load_inventory(cluster.inventory)
+        except FileNotFoundError:
+            return Mismatch(("the device inventory is not mounted",))
+        except OSError as error:
+            return Mismatch((f"the device inventory: {type(error).__name__}",))
+        except InventoryError as error:
+            return Mismatch((str(error),))
+        diagnostic.fact("inventory_sha256", inventory.sha256)
+        architectures = {
+            host: inputs.profile.hosts[host].architecture for host in hosts
+        }
+        named = recognise(
+            [
+                Reported(
+                    node.metadata.name,
+                    node.metadata.labels.get(HOST_LABEL, ""),
+                    node.status.node_info.machine_id,
+                    node.status.node_info.architecture,
+                )
+                for node in read
+            ],
+            architectures,
+            inventory,
+        )
+        if isinstance(named, Mismatch):
+            return named
+        units = named
+    return [_identity(by_name[host], units.get(host)) for host in sorted(hosts)]
+
+
+def _identity(node: _Node, unit: str | None) -> NodeIdentity:
+    info = node.status.node_info
+    return NodeIdentity.model_validate(
+        {
+            "host": node.metadata.name,
+            "machine_id": info.machine_id,
+            "os_image": info.os_image,
+            "kernel_version": info.kernel_version,
+            "architecture": info.architecture,
+            "kubelet_version": info.kubelet_version,
+        }
+        | ({} if unit is None else {"unit": unit})
+    )
 
 
 def _still_starting(
@@ -344,6 +494,63 @@ def _settled(pod: _Object) -> bool:
         item.state.waiting is not None and item.state.waiting.reason not in STARTING
         for item in status.container_statuses
     )
+
+
+def _report_pulls(
+    kubectl: Kubectl,
+    namespace: str,
+    pins: Sequence[Pin],
+    pods: bytes,
+    diagnostic: Diagnostic,
+) -> None:
+    """Read the events within the pre-margin deadline, so teardown keeps its time."""
+    services = [item.service_id for item in pins]
+    try:
+        lines = pull_lines(
+            services, pods, kubectl("get", "events", "-n", namespace, "-o", "json")
+        )
+    except KubectlError as error:
+        diagnostic.line(f"no pull lines: {error}")
+        return
+    except ValidationError:
+        diagnostic.line("no pull lines: kubectl get events printed no event list")
+        return
+    for line in lines:
+        diagnostic.line(line)
+
+
+def pull_lines(services: Sequence[str], pods: bytes, events: bytes) -> list[str]:
+    """Describe each service's first image pull from its pods' Pulled events."""
+    pod_service = {
+        pod.metadata.name: pod.metadata.labels.get(SERVICE_LABEL, "")
+        for pod in _List.model_validate_json(pods).items
+    }
+    first: dict[str, _Event] = {}
+    for event in _Events.model_validate_json(events).items:
+        service = pod_service.get(event.involved_object.name)
+        if (
+            service is None
+            or event.involved_object.kind != "Pod"
+            or event.reason != "Pulled"
+            or not (PULLED.match(event.message) or event.message.startswith(PRESENT))
+        ):
+            continue
+        earlier = first.get(service)
+        if earlier is None or _when(event) < _when(earlier):
+            first[service] = event
+    return [f"{service}: {_pull(first.get(service))}" for service in services]
+
+
+def _when(event: _Event) -> datetime:
+    """Kubelet dates an event by firstTimestamp; events.k8s.io dates it by eventTime."""
+    return event.first_timestamp or event.event_time or UNDATED
+
+
+def _pull(event: _Event | None) -> str:
+    if event is None:
+        return "no pull event recorded"
+    pulled = PULLED.match(event.message)
+    return f"pulled in {pulled[1]}" if pulled else "image already present"
 
 
 def _delete(kubectl: Kubectl, namespace: str, diagnostic: Diagnostic) -> None:
@@ -402,4 +609,33 @@ def _outcome(result: DeploymentResult) -> Outcome | Succeeded:
             )
 
 
-main = serve("cd", partial(deploy, cluster=STAND_IN))
+def chosen_cluster() -> Cluster | Outcome:
+    if not DEVICE.kubeconfig.is_file():
+        return VIRTUAL
+    try:
+        content = DEVICE.kubeconfig.read_bytes()
+    except OSError as error:
+        return _unusable_device_kubeconfig(f"is unreadable: {type(error).__name__}")
+    if not content.strip():
+        return _unusable_device_kubeconfig("is empty")
+    return DEVICE
+
+
+def _unusable_device_kubeconfig(problem: str) -> Outcome:
+    return Outcome(
+        "device-kubeconfig-unusable",
+        "failed",
+        "not_evaluated",
+        "dependency",
+        f"The device kubeconfig {problem}.",
+    )
+
+
+def _deploy_on_chosen_cluster(invocation: Invocation) -> Verdict:
+    cluster = chosen_cluster()
+    if isinstance(cluster, Outcome):
+        return Verdict(cluster)
+    return deploy(invocation, cluster=cluster)
+
+
+main = serve("cd", _deploy_on_chosen_cluster)

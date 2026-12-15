@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -14,6 +15,7 @@ from sdi_pipeline_integration._run_input import identify_committed_run
 from sdi_pipeline_integration._stage_registry import STAGES
 from sdi_pipeline_integration._stage_runtime import SuppliedInputs, stage_inputs
 from tests._fixture_inputs import (
+    COMPOSITION_DESCRIPTOR,
     FIXTURE_COMPOSITION_CONFIG,
     FIXTURE_SERVICE_REPOSITORY,
     STAGE_DESCRIPTORS,
@@ -37,6 +39,21 @@ COMMITTED_FILES = (
     *STAGE_DESCRIPTORS,
     FIXTURE_COMPOSITION_CONFIG,
 )
+FIXTURE_CASES = SOURCE_ROOT / "integration/fixtures/cases"
+# The Fixture outputs the C-05 cases chain, which the CD Fixture recognizes.
+FROZEN_FILES = {
+    "composition-blueprint.json": (
+        FIXTURE_CASES / "composition-s-04-tc-03-c-05/composition-blueprint.json"
+    ).read_bytes(),
+    "deployment-schema.json": (
+        FIXTURE_CASES / "composition-s-04-tc-03-c-05/deployment-schema.json"
+    ).read_bytes(),
+    "image-build-result.json": (
+        FIXTURE_CASES / "image-build-s-04-tc-03-c-05/image-build-result.json"
+    ).read_bytes(),
+}
+FROZEN_DIRECTORY = "frozen-inputs"
+FROZEN_ARGUMENTS = ("--frozen-inputs", FROZEN_DIRECTORY)
 
 
 def _git(repository: Path, *arguments: str) -> str:
@@ -386,5 +403,217 @@ def test_rejects_a_hand_edited_profile_before_invocation(tmp_path: Path) -> None
         "sdi-integration: integration/stage-profiles/composition-v1.yaml does not "
         "match the composition profile rendered from the registry; run "
         "sdi-integration stage-profiles --write\n"
+    )
+    assert not attempt_root.exists()
+
+
+def _commit_frozen_inputs(repository: Path, files: dict[str, bytes]) -> str:
+    directory = repository / FROZEN_DIRECTORY
+    directory.mkdir()
+    for name, content in files.items():
+        (directory / name).write_bytes(content)
+    _git(repository, "add", ".")
+    _git(repository, "commit", "-m", "Freeze Stage inputs")
+    return _git(repository, "rev-parse", "HEAD")
+
+
+def _frozen_inputs(envelope: dict[str, Any]) -> dict[str, tuple[str, str]]:
+    return {
+        item["slot"]: (item["source_path"], item["sha256"])
+        for item in envelope["accepted_inputs"]
+        if item["source_path"].startswith(f"{FROZEN_DIRECTORY}/")
+    }
+
+
+def _expected_frozen_inputs(*names: str) -> dict[str, tuple[str, str]]:
+    return {
+        name.removesuffix(".json").replace("-", "_"): (
+            f"{FROZEN_DIRECTORY}/{name}",
+            hashlib.sha256(FROZEN_FILES[name]).hexdigest(),
+        )
+        for name in names
+    }
+
+
+def test_cd_runs_on_frozen_inputs_and_ignores_other_files(tmp_path: Path) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    commit_sha = _commit_frozen_inputs(
+        repository, {**FROZEN_FILES, "notes.txt": b"not an input"}
+    )
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        tmp_path / "attempt",
+        FROZEN_ARGUMENTS,
+        descriptor=STAGES["cd"].local_descriptor,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    envelope = json.loads(completed.stdout)
+    assert envelope["execution_conclusion"] == "succeeded"
+    assert envelope["reason"]["code"] == "sdi.fixture.cd-executed"
+    assert _frozen_inputs(envelope) == _expected_frozen_inputs(*FROZEN_FILES)
+
+
+def test_cd_reads_frozen_inputs_at_the_commit_not_the_working_tree(
+    tmp_path: Path,
+) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    commit_sha = _commit_frozen_inputs(repository, FROZEN_FILES)
+    (repository / FROZEN_DIRECTORY / "composition-blueprint.json").write_bytes(b"{")
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        tmp_path / "attempt",
+        FROZEN_ARGUMENTS,
+        descriptor=STAGES["cd"].local_descriptor,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    envelope = json.loads(completed.stdout)
+    assert envelope["reason"]["code"] == "sdi.fixture.cd-executed"
+    assert _frozen_inputs(envelope) == _expected_frozen_inputs(*FROZEN_FILES)
+
+
+def test_image_build_ignores_a_frozen_result_it_is_not_granted(
+    tmp_path: Path,
+) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    commit_sha = _commit_frozen_inputs(
+        repository, {**FROZEN_FILES, "image-build-result.json": b"{"}
+    )
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        tmp_path / "attempt",
+        (
+            *FROZEN_ARGUMENTS,
+            "--service-repository",
+            str(FIXTURE_SERVICE_REPOSITORY),
+        ),
+        descriptor=STAGES["image_build"].local_descriptor,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    envelope = json.loads(completed.stdout)
+    assert envelope["execution_conclusion"] == "succeeded"
+    assert _frozen_inputs(envelope) == _expected_frozen_inputs(
+        "composition-blueprint.json", "deployment-schema.json"
+    )
+
+
+def test_cd_implemented_stage_runs_on_a_frozen_fixture_blueprint(
+    tmp_path: Path,
+) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    adapter = tmp_path / "silent-adapter"
+    write_scripted_adapter(adapter, "pass\n")
+    descriptor = repository / STAGES["cd"].jenkins_descriptor
+    descriptor.write_text(
+        descriptor.read_text().replace(
+            "entrypoint: sdi-cd-adapter", f"entrypoint: {adapter}"
+        ),
+        encoding="utf-8",
+    )
+    commit_sha = _commit_frozen_inputs(repository, FROZEN_FILES)
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        tmp_path / "attempt",
+        FROZEN_ARGUMENTS,
+        descriptor=STAGES["cd"].jenkins_descriptor,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    envelope = json.loads(completed.stdout)
+    assert envelope["implementation_mode"] == "implemented"
+    assert envelope["lifecycle_state"] == "completed"
+    assert envelope["reason"]["code"] == "sdi.adapter.response-absent"
+    assert _frozen_inputs(envelope) == _expected_frozen_inputs(*FROZEN_FILES)
+
+
+def _with_sensitive_capability(content: bytes) -> bytes:
+    document = json.loads(content)
+    document["services"][0]["capability"] = "jenkins.internal"
+    return json.dumps(document).encode()
+
+
+@pytest.mark.parametrize(
+    ("blueprint", "message"),
+    [
+        (
+            b'{"schema_version": "sdi.composition-blueprint/v1"}',
+            f"{FROZEN_DIRECTORY}/composition-blueprint.json",
+        ),
+        (
+            _with_sensitive_capability(FROZEN_FILES["composition-blueprint.json"]),
+            "contains sensitive material",
+        ),
+    ],
+    ids=["malformed", "sensitive"],
+)
+def test_cd_rejects_a_frozen_input_outside_its_contract(
+    tmp_path: Path, blueprint: bytes, message: str
+) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    commit_sha = _commit_frozen_inputs(
+        repository, {**FROZEN_FILES, "composition-blueprint.json": blueprint}
+    )
+    attempt_root = tmp_path / "attempt"
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        attempt_root,
+        FROZEN_ARGUMENTS,
+        descriptor=STAGES["cd"].local_descriptor,
+    )
+
+    assert completed.returncode == 2
+    assert message in completed.stderr
+    assert not attempt_root.exists()
+
+
+def test_cd_rejects_frozen_inputs_missing_a_granted_file(tmp_path: Path) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    files = dict(FROZEN_FILES)
+    del files["deployment-schema.json"]
+    commit_sha = _commit_frozen_inputs(repository, files)
+    attempt_root = tmp_path / "attempt"
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        attempt_root,
+        FROZEN_ARGUMENTS,
+        descriptor=STAGES["cd"].local_descriptor,
+    )
+
+    assert completed.returncode == 2
+    assert f"{FROZEN_DIRECTORY}/deployment-schema.json" in completed.stderr
+    assert not attempt_root.exists()
+
+
+def test_composition_rejects_frozen_inputs(tmp_path: Path) -> None:
+    repository, _ = _commit_fixture_repository(tmp_path)
+    commit_sha = _commit_frozen_inputs(repository, FROZEN_FILES)
+    attempt_root = tmp_path / "attempt"
+
+    completed = _execute(
+        repository,
+        commit_sha,
+        attempt_root,
+        (*SUPPLIED_INPUT_ARGUMENTS, *FROZEN_ARGUMENTS),
+        descriptor=COMPOSITION_DESCRIPTOR,
+    )
+
+    assert completed.returncode == 2
+    assert (
+        "the composition Stage is not granted a Stage-produced input to freeze"
+        in completed.stderr
     )
     assert not attempt_root.exists()

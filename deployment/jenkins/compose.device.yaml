@@ -1,0 +1,16 @@
+# bin/stack layers this file when controller.env sets
+# JENKINS_CD_DEVICE_KUBECONFIG_FILE, and requires JENKINS_CD_DEVICE_INVENTORY_FILE
+# with it. The CD adapter dials the device cluster exactly when
+# /run/secrets/cd-device-kubeconfig exists, and checks its nodes against
+# /run/secrets/cd-device-inventory.
+services:
+  cd:
+    secrets: [cd-device-kubeconfig, cd-device-inventory]
+    extra_hosts:
+      - "k3s-orin:192.168.77.2"
+
+secrets:
+  cd-device-kubeconfig:
+    file: ${JENKINS_CD_DEVICE_KUBECONFIG_FILE}
+  cd-device-inventory:
+    file: ${JENKINS_CD_DEVICE_INVENTORY_FILE}

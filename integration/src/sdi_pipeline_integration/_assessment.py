@@ -346,15 +346,26 @@ def _mutability(route: Route) -> str | None:
     return None
 
 
+def _artifact_conflicts(artifact: Artifact, host: Host, target_id: str) -> list[str]:
+    conflicts: list[str] = []
+    if not {"noarch", host.architecture} & set(artifact.architectures):
+        conflicts.append(f"no {host.architecture} artifact")
+    if artifact.targets is not None and target_id not in artifact.targets:
+        conflicts.append(
+            f"artifact targets {', '.join(artifact.targets)}, not {target_id}"
+        )
+    return conflicts
+
+
 def _place(
     placement: ServicePlacement,
     description: ServiceDescription,
-    hosts: dict[str, Host],
+    profile: TargetExecutionProfile,
 ) -> tuple[PlacedService, list[dict[str, object]]]:
     """Return the placement outcome for one service and its findings."""
     service_id = placement.service_id
     artifact, findings = _artifact(placement, description)
-    host = hosts.get(placement.host) if placement.host is not None else None
+    host = profile.hosts.get(placement.host) if placement.host is not None else None
     placed = functools.partial(
         PlacedService,
         service_id=service_id,
@@ -376,8 +387,7 @@ def _place(
         return placed(placement="unresolved"), findings
     conflicts: list[str] = []
     if artifact is not None:
-        if not {"noarch", host.architecture} & set(artifact.architectures):
-            conflicts.append(f"no {host.architecture} artifact")
+        conflicts.extend(_artifact_conflicts(artifact, host, profile.target.target_id))
         if artifact.host_requirement is not None:
             if host.baseline is None:
                 findings.append(
@@ -549,7 +559,7 @@ def _check(
     dependencies: dict[str, list[str]] = {}
     for placement in proposal.services:
         description = services[placement.service_id]
-        outcome, placement_findings = _place(placement, description, profile.hosts)
+        outcome, placement_findings = _place(placement, description, profile)
         placed.append(outcome)
         findings.extend(placement_findings)
         if outcome.placement == "rejected":

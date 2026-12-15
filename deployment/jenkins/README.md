@@ -9,7 +9,7 @@ executes one submitted run across those five agents: implemented composition,
 image build, CV, and CD. The image-build adapter uses a BuildKit
 builder and a pipeline registry, reachable only from the `image-build` agent.
 The CV adapter uses a `docker:dind` CV engine, reachable only from the `cv`
-agent. A four-node K3s stand-in cluster for CD runs beside them, and its API
+agent. A four-node K3s virtual cluster for CD runs beside them, and its API
 server is reachable only from the `cd` agent. Optional GitHub self-hosted runner
 services, one per repository, pick up the protected handoff job, reach the
 controller over an internal network, and reach GitHub only through their own
@@ -29,7 +29,7 @@ The tracked authority is:
 - `buildkit/buildkitd.toml`: the read-only builder configuration, see
   [Builder And Pipeline Registry](#builder-and-pipeline-registry).
 - `k3s/registries.yaml`: the read-only registry mirror of the K3s nodes, see
-  [K3s Stand-In Cluster](#k3s-stand-in-cluster).
+  [K3s Virtual Cluster](#k3s-virtual-cluster).
 - `runner/Dockerfile`: the GitHub Actions runner `2.337.0` image for the
   handoff runners, with the same Python runtime and locked production
   integration package as the agents.
@@ -65,7 +65,9 @@ but they are not configuration authority.
 - Ubuntu LTS on x86_64.
 - Docker Engine 27 or newer with the Docker Compose plugin 2.20.2 or newer,
   which the healthcheck `start_interval` key requires, usable by the operator
-  without privilege escalation.
+  without privilege escalation. Preflight checks only the Compose major
+  version, so the operator confirms the 2.20.2 minimum.
+- `curl` for preflight HTTPS reachability checks.
 - Python 3 for the isolated smoke-check client.
 - `uv` for strict adapter-descriptor validation and runtime-image selection.
 - Outbound HTTPS access to Docker Hub, GHCR, `registry.k8s.io`, the Jenkins
@@ -93,10 +95,10 @@ deployment/jenkins/bin/stack preflight
 
 `setup` creates only the private local configuration directory and a private
 copy of the tracked example when one is absent. Edit that local file, create its
-two controller password files, and select five writable future agent-secret
+two controller password files and the OpenAI API key file, and select five writable future agent-secret
 paths outside the checkout before running `preflight`.
 The preflight verifies supported Ubuntu LTS x86_64, Docker Engine and Compose,
-systemd, Git, `uv`, required HTTPS access, checkout/configuration permissions,
+systemd, Git, `curl`, `uv`, required HTTPS access, checkout/configuration permissions,
 secret permissions, required Docker capabilities, Compose interpolation, and
 that every tracked software pin still agrees with `deployment/installation.env`.
 Diagnostics are capability-oriented and suppress raw network and tool output.
@@ -144,7 +146,7 @@ not the GitHub-to-Jenkins contract.
 Each dedicated GitHub runner is a stack service, described in
 [GitHub Handoff Runners](#github-handoff-runners). It runs as a non-root user
 with no Docker socket, Jenkins state, or secret files. The container receives
-no environment and never persists this API token; GitHub releases it only to
+no environment except its proxy settings and never persists this API token; GitHub releases it only to
 the protected handoff job.
 
 Jenkins serves two repositories through two otherwise identical jobs:
@@ -212,10 +214,10 @@ the key while no build runs: rewrite the file, keep it mode `0600`, then run
 HTTPS egress to `api.openai.com`, which serves both luna and the embeddings.
 Without a valid key or that egress, composition fails with
 `sdi.composition.dense-discovery-unavailable` and the build is red.
-The composition and image-build Stage commands read `service-repository/` from
-their own checkout of the submitted commit, because the Stage registry grants
-it to them, and the image-build command refuses to run unless its capture
-matches the one composition accepted. The CV and CD Stage commands, preflight,
+The composition, image-build, and CV Stage commands read `service-repository/`
+from their own checkout of the submitted commit, because the Stage registry
+grants it to them. The image-build and CV commands refuse to run unless their
+capture matches the one composition accepted. The CD Stage command, preflight,
 and finalization take no service repository.
 
 Each image contains an immutable role and label identity under `/etc/sdi` on its
@@ -243,7 +245,7 @@ deployment/jenkins/bin/stack stop
 builds the exact
 controller and five agent images and the runner and proxy images of every
 runner configured in `GITHUB_RUNNERS`, starts the controller, all five agents,
-the builder, the registry, the CV engine, a new K3s stand-in cluster, and those
+the builder, the registry, the CV engine, a new K3s virtual cluster, and those
 runners with their proxies, rejects an
 agent image that declares any volume, and waits for process health. It refuses
 a configured runner that is not registered and refuses while a runner executes
@@ -280,7 +282,7 @@ run `build` again. Runner and proxy images are still built.
 
 The always-on stack has 13 containers: the controller, the five agents,
 `buildkitd`, `registry`, `cv-engine` (see [CV Engine](#cv-engine)), and the
-four K3s nodes (see [K3s Stand-In Cluster](#k3s-stand-in-cluster)). Both
+four K3s nodes (see [K3s Virtual Cluster](#k3s-virtual-cluster)). Both
 builder images are pinned by digest in
 `deployment/installation.env` as `SDI_BUILDKIT_IMAGE` and `SDI_REGISTRY_IMAGE`.
 
@@ -338,9 +340,9 @@ by digest in `deployment/installation.env` as `SDI_CV_ENGINE_IMAGE`.
 - The smoke check pings the engine through the SDK from the `cv` agent and
   checks that no other agent resolves `cv-engine`.
 
-### K3s Stand-In Cluster
+### K3s Virtual Cluster
 
-CD's stand-in cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
+CD's virtual cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
 `deployment/installation.env` as `SDI_K3S_IMAGE`.
 
 - `k3s-xycar` is the server and also the node for the host `xycar`.
@@ -369,6 +371,190 @@ CD's stand-in cluster is four K3s nodes from `rancher/k3s`, pinned by digest in
   run leaves behind therefore disappears at the next `start`.
 - A manual `docker compose down`, or a `stop` that fails partway, can leave the
   nodes' anonymous volumes behind, about 3 GB per cluster.
+
+### Frozen-Image Archive
+
+A frozen-image archive keeps the images that a frozen Image-build result pins
+pullable after the pipeline registry is reset. It is the data directory of a
+throwaway `registry:3.1.2`. Keep it outside the checkout, on the WSL file
+system and not under `/mnt/c`, for example `~/sdi-frozen-images/s-04-cd-c-05/`.
+`bin/frozen-images` reads the pins of an Image-build result with
+`sdi-integration image-pins`:
+
+```sh acceptance=frozen-images
+deployment/jenkins/bin/frozen-images export --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/
+deployment/jenkins/bin/frozen-images seed --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/
+deployment/jenkins/bin/frozen-images seed --result <image-build-result.json> --archive ~/sdi-frozen-images/<name>/ --target 192.168.77.2:5000
+```
+
+- `export` copies every pin from the pipeline registry into the archive and
+  creates the directory if it is missing. Run it when the result is frozen,
+  before the inputs are committed.
+- `seed` copies every pin from the archive into the pipeline registry, or into
+  the device registry at `--target HOST:PORT`.
+- Each copy is `crane copy` by the pin's top-level digest, so an index and a
+  single-architecture manifest copy the same way. It keeps the tag that the
+  source registry holds for that digest, `<artifact_id>-<execution id>`.
+- After copying, both verbs look up the top-level digest and every per-platform
+  digest on the destination, and fail naming each missing `<repository>@<digest>`.
+  Running a verb again copies nothing new and verifies again.
+- Copies to or from the pipeline registry join only the `<project>_k3s-registry`
+  network. They take `--project-name` like `bin/stack`, and fail when that stack
+  is not running, because `stop` removes the network.
+- Copies to the device registry use Docker's default network and need no
+  running stack. The device registry is plain HTTP. `--target` is resolved
+  from inside a container, so a registry on this host needs a non-loopback
+  address, not `localhost` or `127.0.0.1`.
+- `crane` and the archive registry are pinned by digest and run as the calling
+  user, so the archive files stay owned by that user.
+
+### Single-Stage Run
+
+A single-Stage run executes one real Stage on its own, outside a pipeline
+integration run, from committed inputs. `run-stage` runs `sdi-integration
+execute-stage` with the Stage's real adapter descriptor in a throwaway container
+made from the stack's agent image, as `compose run --rm --no-deps`. Jenkins and
+GitHub are not involved. The Stages that would produce its other inputs are
+replaced by the files in a committed `--frozen-inputs` directory, and the target
+profile comes from `--run-request`:
+
+```sh acceptance=run-stage
+deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --project-name sdi-jenkins-verify build
+deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --project-name sdi-jenkins-verify run-stage image_build --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml --frozen-inputs runs/s-04/cd/c-05
+```
+
+- Run it on a started stack other than the live `sdi-jenkins`, which it refuses.
+  Virtual runs use `sdi-jenkins-verify`. An Image-build run needs that stack's
+  `buildkitd` and `registry`.
+- It refuses a checkout that is dirty, whose `HEAD` is not local `main`, that
+  lives under `.claude/worktrees/`, or whose `.git` is owned by a uid other than
+  the agent's. It also refuses when the agent images were not built from this
+  checkout, so run `build` first, as for `--prebuilt`.
+- Before the Stage starts, it checks that the services the Stage reaches are
+  running: `registry` for every Stage, and also `buildkitd` for Image-build,
+  `cv-engine` for CV, and the four K3s nodes for CD. A virtual CD run also
+  checks that the pipeline registry holds every digest that the
+  `image-build-result.json` in `--frozen-inputs` pins. Each check fails within
+  seconds, names what is missing, and gives the `start` or `frozen-images seed`
+  command to run. A device CD run skips both checks, because a device stack is
+  never started.
+- The container mounts the checkout's `.git` read-only and the evidence
+  directory read-write, and nothing else from the checkout. The Stage reads its
+  committed inputs, and Image-build and CV their service repository, from the
+  commit at local `main`.
+- Ctrl-C stops the container with `docker stop`, which sends SIGTERM and waits
+  up to 60 seconds, so the Stage's own cleanup still runs.
+- Evidence goes to the git-ignored `artifacts/stage-runs/<UTC>-<pid>/`:
+  `attempt/` is the attempt root as `execute-stage` wrote it, `command.txt`
+  holds the command line, `commit.txt` the commit and whether it is on
+  `origin/main`, and `project.txt` the stack project. The execution ID is
+  assigned inside the run; `run-stage` prints it from the accepted attempt.
+
+The hand-written composition in a frozen inputs directory records the sha256
+of the inputs a real run receives. A changed service or composition config
+invalidates it, so pin it right before the canonical Image-build run and commit
+the result:
+
+```sh acceptance=pin-frozen
+integration/scripts/regenerate-fixtures --pin-frozen DIR --run-request RUN_REQUEST
+```
+
+The canonical Image-build run's result then joins the directory unchanged,
+after `frozen-images export` has archived its images. From then on the
+directory is final: `--pin-frozen` refuses it, and a CD run reads all three
+files. Two frozen directories exist. `runs/s-04/cd/c-05/` places
+`nav2-localization` on `waffle`, and `runs/s-04/cd/c-06/` places it on `burger`.
+Both place `nav2-navigation` on `orin`. C-06 builds it from the
+`jazzy-debs-burger` artifact, which carries the TurtleBot3 Burger parameters.
+Each directory's `provenance.md` records where its files came from and how to
+run CD from them. Only C-05 also has a `dispatch-local` Fixture chain.
+
+### Device Stack
+
+A device stack runs CD against the real device cluster, whose API server is the
+Orin at `192.168.77.2` on a direct Ethernet cable. It is a separate Compose
+project, `sdi-cd-device`, with its own `controller.env`. That file sets the
+optional key `JENKINS_CD_DEVICE_KUBECONFIG_FILE` to a copy of the Orin's
+`/etc/rancher/k3s/k3s.yaml`, unedited. The copy passes the same check as the
+other secret files: absolute, outside the checkout, owned by the operator, and
+mode `0600`. Copy it again after the Orin is reinstalled or its client
+certificate rotates.
+
+When the key is set, every `bin/stack` action that reads `controller.env`
+layers `compose.device.yaml` onto `compose.yaml`. The override mounts the file into `cd` as the secret
+`cd-device-kubeconfig`, and maps `k3s-orin` to `192.168.77.2` in `cd` only. The
+CD adapter dials the device cluster at `https://k3s-orin:6443` exactly when
+`/run/secrets/cd-device-kubeconfig` exists, and the virtual cluster otherwise.
+When the file exists but is empty or unreadable, CD stops with
+`device-kubeconfig-unusable` before it calls the cluster, writes no result, and
+says which of the two it found.
+Without the key, the stack and its rendered Compose configuration are unchanged.
+
+A device stack also needs the device inventory, which names the physical units.
+Set `JENKINS_CD_DEVICE_INVENTORY_FILE` to a YAML file beside the device stack's
+`controller.env`, for example `/home/operator/sdi-cd-device/device-inventory.yaml`.
+It passes the same secret-file check as the kubeconfig. Stack validation,
+`setup`, and `run-stage` fail when one of the two keys is set without the other.
+The override mounts the inventory into `cd` as the secret `cd-device-inventory`,
+at `/run/secrets/cd-device-inventory`.
+
+The inventory maps each unit name to the `host` it serves as and its
+`machine_id`, the 32 lowercase hex characters of its `/etc/machine-id`. Quote
+each machine ID so YAML reads it as text. No two units share a host or a machine
+ID. Start from `deployment/jenkins/config/device-inventory.example.yaml`:
+
+```yaml
+orin-agx-01:
+  host: orin
+  machine_id: "0123456789abcdef0123456789abcdef"
+pi5-01:
+  host: waffle
+  machine_id: "11111111111111111111111111111111"
+pi5-02:
+  host: burger
+  machine_id: "22222222222222222222222222222222"
+```
+
+Fill it in by hand after the nodes join the cluster. On the Orin, run
+`sudo k3s kubectl get nodes -o custom-columns=NAME:.metadata.name,MACHINE:.status.nodeInfo.machineID`,
+or read `/etc/machine-id` on each unit.
+
+On a device cluster, CD checks each placed host's node against the inventory
+after the nodes are Ready and before it creates the namespace. It records the
+inventory's sha256 as the diagnostic fact `inventory_sha256`. It stops with
+`node-identity-mismatch`, and writes no result, when a placed host's node:
+
+- reports a machine ID that no unit has, that is malformed, or that belongs to
+  a unit on another host;
+- reports an architecture other than the profile host's;
+- shares its machine ID with another node; or
+- shares its `sdi/host` label with another node.
+
+A diagnostic line names each node and what it reported. A device result records
+each placed host's unit and machine ID in its `nodes` entries.
+
+A device stack is set up and built, but never started. `start`,
+`start-controller`, `register-runner`, `reconcile-agent`, and `resume` refuse it,
+so a GitHub-dispatched pipeline can never reach the robots. Run CD on it with
+`run-stage`:
+
+```sh acceptance=device-run-stage
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device setup
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device build
+deployment/jenkins/bin/stack --config /home/operator/sdi-cd-device/controller.env --project-name sdi-cd-device run-stage cd --run-request runs/s-04/s-04-tc-03-c-05-fixture.yaml --frozen-inputs runs/s-04/cd/c-05
+```
+
+- Before the Stage starts, `run-stage cd` lists the device cluster's namespaces.
+  It refuses while any `sdi-*` namespace exists, including one still
+  terminating, and prints the `sudo k3s kubectl delete namespace ...` command to
+  run on the Orin. A failed listing reports that it cannot reach the cluster;
+  an empty one prints `no sdi-* namespaces left on the device cluster`.
+- After every CD run, `run-stage` fails when the result's `cluster_kind` is not
+  the kind the stack's `controller.env` implies: `device` with the key and
+  `virtual` without it.
+- `setup` is still needed, because Compose interpolates every agent secret path.
+- The virtual `k3s-*` services are not used in a device stack, which never
+  starts them.
 
 ### GitHub Handoff Runners
 
@@ -523,7 +709,8 @@ registration secret is validated or mounted during reconciliation.
 
 `bin/stack destroy` is the explicit destructive operation for reconstruction. It
 removes the controller, its named volume, the runner state volumes with their
-registrations, and the builder cache, pipeline registry, and CV engine volumes. Back up
+registrations, and the builder cache, pipeline registry, CV engine, and `k3s-kubeconfig`
+volumes. Back up
 operational state first if it must be retained.
 
 ## Safe Shutdown
@@ -538,7 +725,8 @@ deployment/jenkins/bin/stack stop
 
 `quiesce` refuses while any runner executes a job and stops the running runner
 containers, giving each 60 seconds. It then asks Jenkins to stop accepting new
-work and refuses while the fixed job has queued or building work. If it
+work and refuses while the Jenkins queue has items or either fixed job is
+building. If it
 observes active work, it cancels quiet mode, restarts the runners, and leaves
 the stack running. A job that GitHub assigns between the runner check and the
 stop is cancelled gracefully by the stop, and its workflow run shows cancelled.
@@ -563,8 +751,9 @@ deployment/jenkins/bin/recovery snapshot \
 
 The acknowledgement flags record operator decisions; the scaffold cannot prove
 storage encryption or GitHub-side quiescence. The command then runs
-`stack quiesce`, which stops the runners and quiesces Jenkins, refuses queued
-or building runs, cleanly stops every container, and archives the complete
+`stack preflight`, then `stack quiesce`, which stops the runners and quiesces
+Jenkins and refuses queued or building runs. It then runs `stack stop`, which
+cleanly stops every container, and archives the complete
 `jenkins-home` named volume with numeric ownership. The runner state volumes,
 and so the runner registrations, and the builder cache, pipeline registry, and CV engine
 volumes are not part of the snapshot. It creates an
@@ -761,8 +950,10 @@ the isolated smoke volumes and prunes dangling images labelled
 image tags. Unlabelled images, base images,
 and the build cache are untouched.
 
-`integration/scripts/verify` includes this smoke check after the Python package
-checks. The smoke also replaces the controller passwords and Jenkins inbound
+`integration/scripts/verify` runs this smoke check after the Python package
+checks when a smoke input changed since the merge base with `origin/main`, when
+`HEAD` is that merge base, or when no merge base exists. Otherwise it skips the
+smoke check. The smoke also replaces the controller passwords and Jenkins inbound
 agent HMAC key, proves all five newly issued registration secrets differ, and
 reconnects every agent. It therefore requires the supported Docker host,
 arm64 emulation, and network access when the controller, builder, and registry

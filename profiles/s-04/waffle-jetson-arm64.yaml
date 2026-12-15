@@ -1,11 +1,11 @@
 schema_version: sdi.target-execution-profile/v1
 profile_id: waffle-jetson-arm64
 provenance:
-  basis: placeholder
-  note: >-
-    The Waffle's devices and its Ubuntu 24.04 and ROS 2 Jazzy baseline are
-    assumed, not sourced or measured. The Orin's JetPack, Ubuntu and ROS 2
-    baseline and its NVIDIA GPU are unsourced values.
+  basis: declared
+  source: >-
+    Declared 2026-12-12 by the SDI project team (KAIST) from the ROBOTIS
+    TurtleBot3 e-Manual and NVIDIA JetPack 7.2.2 docs; camera and microphone
+    come from a lab-fitted USB webcam on each robot.
 target:
   target_id: turtlebot3-waffle
   kind: sdv
@@ -23,7 +23,7 @@ hosts:
     baseline:
       os: ubuntu-24.04
       ros_distro: jazzy
-      jetpack: "7.2.1"
+      jetpack: "7.2.2"
     devices: [nvidia-gpu]
 connections:
   - [waffle, orin]

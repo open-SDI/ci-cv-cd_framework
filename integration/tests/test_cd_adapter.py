@@ -1,17 +1,22 @@
 """The CD adapter's run sequence against a kubectl that replays recorded state.
 
-The fake kubectl logs each call and answers `get nodes` and `get pods` with
-JSON shaped like a K3s v1.33.5 reply. It proves the calls the adapter makes and
+The fake kubectl logs each call and answers `get nodes` with a node list
+recorded from the virtual cluster, and `get pods` with JSON shaped like a
+K3s v1.33.5 reply. It proves the calls the adapter makes and
 the bounds it keeps, not that it drives a cluster; the k3s tier proves that.
 """
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import sys
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
+from operator import methodcaller
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,17 +26,20 @@ from sdi_pipeline_integration import _cd_adapter
 from sdi_pipeline_integration._adapter_kit import serve
 from sdi_pipeline_integration._cd_adapter import (
     KUBECTL_TIMEOUT_SECONDS,
-    STAND_IN,
     TEARDOWN_MARGIN_SECONDS,
     WORK_LIMIT_DETAIL,
-    Cluster,
     deploy,
 )
-from sdi_pipeline_integration._cd_deployment import CLUSTER_HOSTS, manifest_yaml
+from sdi_pipeline_integration._cd_deployment import (
+    DEVICE,
+    VIRTUAL,
+    Cluster,
+    manifest_yaml,
+)
 from sdi_pipeline_integration._domain_contracts import FailedPlacement
 from sdi_pipeline_integration._stage_registry import STAGES
 
-from ._cd_stage import CdStage, built
+from ._cd_stage import CdRun, CdStage, built
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -52,10 +60,11 @@ call["stdin"] = sys.stdin.read()
 with (state / "calls.jsonl").open("a") as log:
     log.write(json.dumps(call) + "\\n")
 verb = arguments[7]
-if (state / f"{{verb}}.fails").exists():
-    sys.stderr.write("error: the fake cluster refused\\n")
-    sys.exit(1)
-kinds = [kind for kind in ("nodes", "pods") if kind in arguments]
+kinds = [kind for kind in ("nodes", "pods", "events") if kind in arguments]
+for name in [verb, *kinds]:
+    if (state / f"{{name}}.fails").exists():
+        sys.stderr.write((state / f"{{name}}.fails").read_text())
+        sys.exit(1)
 for name in [verb, *kinds]:
     count = state / f"{{name}}.count"
     calls = int(count.read_text()) + 1 if count.exists() else 1
@@ -69,14 +78,18 @@ for kind in kinds:
 """
 
 
+RECORDED_NODES = json.loads(
+    (Path(__file__).parent / "data" / "cd-nodes" / "nodes.json").read_text()
+)
+
+
 def _nodes(ready: Collection[str]) -> dict[str, Any]:
-    return {
+    """Answer with the recorded virtual node list, cut to the Ready hosts."""
+    return RECORDED_NODES | {
         "items": [
-            {
-                "metadata": {"name": host, "labels": {"sdi/host": host}},
-                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
-            }
-            for host in ready
+            node
+            for node in RECORDED_NODES["items"]
+            if node["metadata"]["name"] in ready
         ]
     }
 
@@ -86,7 +99,10 @@ def _pods(waiting: Mapping[str, str] | None = None) -> dict[str, Any]:
     return {
         "items": [
             {
-                "metadata": {"labels": {"sdi/service": service_id}},
+                "metadata": {
+                    "name": f"{service_id}-pod",
+                    "labels": {"sdi/service": service_id},
+                },
                 "spec": {"nodeName": host},
                 "status": _waiting(waiting[service_id])
                 if service_id in waiting
@@ -134,20 +150,22 @@ class _FakeCluster:
         binary.write_text(FAKE_KUBECTL.format(python=sys.executable, state=str(root)))
         binary.chmod(0o755)
         monkeypatch.setenv("PATH", f"{binary.parent}:/usr/bin:/bin")
-        self.answer(nodes=_nodes(CLUSTER_HOSTS), pods=_pods())
+        self.answer(nodes=_nodes(VIRTUAL.hosts), pods=_pods(), events={"items": []})
 
     def answer(self, **replies: dict[str, Any]) -> None:
         for kind, reply in replies.items():
             (self.root / f"{kind}.json").write_text(json.dumps(reply))
 
-    def refuse(self, verb: str) -> None:
-        (self.root / f"{verb}.fails").touch()
+    def refuse(
+        self, name: str, stderr: str = "error: the fake cluster refused"
+    ) -> None:
+        (self.root / f"{name}.fails").write_text(f"{stderr}\n")
 
     def slow(self, name: str, seconds: float, *, from_call: int = 1) -> None:
         (self.root / f"{name}.slow").write_text(f"{seconds} {from_call}")
 
     def cluster(self, **timing: float) -> Cluster:
-        return Cluster(SERVER, self.root / "kubeconfig.yaml", **timing)
+        return replace(VIRTUAL, kubeconfig=self.root / "kubeconfig.yaml", **timing)
 
     def calls(self) -> list[dict[str, Any]]:
         log = self.root / "calls.jsonl"
@@ -184,13 +202,14 @@ def test_cd_every_kubectl_call_names_the_cluster_and_a_cache_directory(
     assert run.evidence is not None
     assert run.evidence.domain_outcome == "succeeded"
     calls = fake.calls()
-    assert [call["argv"][7] for call in calls] == [
-        "get",
-        "create",
-        "apply",
-        "get",
-        "get",
-        "delete",
+    assert [call["argv"][7:9] for call in calls] == [
+        ["get", "nodes"],
+        ["create", "namespace"],
+        ["apply", "-n"],
+        ["get", "pods"],
+        ["get", "pods"],
+        ["get", "events"],
+        ["delete", "namespace"],
     ]
     for call in calls:
         argv = call["argv"]
@@ -212,6 +231,36 @@ def test_cd_every_kubectl_call_names_the_cluster_and_a_cache_directory(
         stage.namespace,
         "--wait=false",
         "--ignore-not-found",
+    ]
+
+
+def test_cd_the_node_read_that_proves_readiness_names_each_placed_hosts_node(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    nodes = _nodes(VIRTUAL.hosts)
+    waffle = next(
+        item for item in nodes["items"] if item["metadata"]["name"] == "waffle"
+    )
+    waffle["status"]["nodeInfo"] |= {"machineID": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10"}
+    fake.answer(nodes=nodes)
+
+    run = _stage(tmp_path).run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert run.evidence is not None
+    assert [call["argv"][7:9] for call in fake.calls()].count(["get", "nodes"]) == 1
+    recorded = {
+        "os_image": "K3s v1.33.5+k3s1",
+        "kernel_version": "6.18.33.2-microsoft-standard-WSL2",
+        "architecture": "amd64",
+        "kubelet_version": "v1.33.5+k3s1",
+    }
+    assert [
+        item.model_dump(exclude_none=True) for item in run.evidence.nodes or []
+    ] == [
+        {"host": "waffle", "machine_id": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10"} | recorded,
+        {"host": "xycar", "machine_id": ""} | recorded,
     ]
 
 
@@ -270,6 +319,86 @@ def test_cd_a_placement_gap_is_not_evaluated_without_calling_kubectl(
     ] == [("cd-waffle", "no-image-for-architecture"), ("cd-xycar", "blocked")]
 
 
+def _gaps(run: CdRun) -> list[tuple[str, str | None]]:
+    assert run.evidence is not None
+    return [
+        (item.service_id, getattr(item, "reason", None))
+        for item in run.evidence.placements
+    ]
+
+
+def test_cd_a_mounted_device_kubeconfig_selects_the_device_cluster(
+    tmp_path: Path, fake: _FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kubeconfig = tmp_path / "cd-device-kubeconfig"
+    kubeconfig.write_text("apiVersion: v1\n")
+    monkeypatch.setattr(_cd_adapter, "DEVICE", replace(DEVICE, kubeconfig=kubeconfig))
+
+    run = _stage(tmp_path).run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is not None
+    assert run.evidence.cluster_kind == "device"
+    assert "cluster_kind: device" in run.diagnostic.splitlines()
+    assert _gaps(run) == [("cd-waffle", "blocked"), ("cd-xycar", "host-not-in-cluster")]
+
+
+@pytest.mark.parametrize(
+    ("written", "problem"),
+    [
+        (("", 0o600), "is empty"),
+        (("\n  \n", 0o600), "is empty"),
+        (("apiVersion: v1\n", 0o000), "is unreadable: PermissionError"),
+    ],
+    ids=["empty", "blank", "unreadable"],
+)
+def test_cd_an_unusable_device_kubeconfig_stops_before_any_deploy(
+    tmp_path: Path,
+    fake: _FakeCluster,
+    monkeypatch: pytest.MonkeyPatch,
+    written: tuple[str, int],
+    problem: str,
+) -> None:
+    contents, mode = written
+    kubeconfig = tmp_path / "cd-device-kubeconfig"
+    kubeconfig.write_text(contents)
+    kubeconfig.chmod(mode)
+    monkeypatch.setattr(_cd_adapter, "DEVICE", replace(DEVICE, kubeconfig=kubeconfig))
+
+    run = _stage(tmp_path).run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is None
+    assert run.response.execution_conclusion == "failed"
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.device-kubeconfig-unusable"
+    assert run.response.reason.summary == f"The device kubeconfig {problem}."
+
+
+def test_cd_without_a_device_kubeconfig_the_virtual_cluster_is_used(
+    tmp_path: Path, fake: _FakeCluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    absent = replace(DEVICE, kubeconfig=tmp_path / "cd-device-kubeconfig")
+    monkeypatch.setattr(_cd_adapter, "DEVICE", absent)
+    stage = CdStage(tmp_path / "stage", str(uuid.uuid4()))
+    stage.write(
+        PLACED,
+        [built(service_id, {"amd64": AMD64}) for service_id in PLACED],
+        profile="waffle-xycar-amd64",
+    )
+
+    run = stage.run(_cd_adapter.main)
+
+    assert fake.calls() == []
+    assert run.evidence is not None
+    assert run.evidence.cluster_kind == "virtual"
+    assert "cluster_kind: virtual" in run.diagnostic.splitlines()
+    assert _gaps(run) == [
+        ("cd-waffle", "no-image-for-architecture"),
+        ("cd-xycar", "blocked"),
+    ]
+
+
 def test_cd_hosts_without_a_ready_node_fail_execution_without_evidence(
     tmp_path: Path, fake: _FakeCluster
 ) -> None:
@@ -288,6 +417,70 @@ def test_cd_hosts_without_a_ready_node_fail_execution_without_evidence(
     assert {call["argv"][7] for call in fake.calls()} == {"get"}
 
 
+@pytest.mark.parametrize(
+    ("stderr", "line"),
+    [
+        (
+            (
+                'E1213 06:30:00.000000 1 memcache.go:265] "Unhandled Error" '
+                "err=\"couldn't get current server API group list: Get "
+                '\\"https://k3s-xycar:6443/api?timeout=20s\\": dial tcp: lookup '
+                'k3s-xycar on 10.89.0.1:53: no such host"\n'
+                "Unable to connect to the server: dial tcp: lookup k3s-xycar on "
+                "10.89.0.1:53: no such host"
+            ),
+            (
+                "Unable to connect to the server: dial tcp: lookup k3s-xycar on "
+                "<address>:53: no such host"
+            ),
+        ),
+        (
+            (
+                "Unable to connect to the server: dial tcp 192.168.77.2:6443: "
+                "connect: connection refused"
+            ),
+            (
+                "Unable to connect to the server: dial tcp <address>:6443: "
+                "connect: connection refused"
+            ),
+        ),
+        (
+            (
+                'Get "https://k3s-xycar:6443/api/v1/nodes?labelSelector=sdi%2Fhost": '
+                "tls: failed to verify certificate: x509: certificate is valid for "
+                "k3s-orin, not k3s-xycar"
+            ),
+            (
+                "Get <url> tls: failed to verify certificate: x509: certificate is "
+                "valid for k3s-orin, not k3s-xycar"
+            ),
+        ),
+        (
+            "error: You must be logged in to the server (Unauthorized)",
+            "error: You must be logged in to the server (Unauthorized)",
+        ),
+    ],
+)
+def test_cd_nodes_not_ready_names_the_last_kubectl_error_masked(
+    tmp_path: Path, fake: _FakeCluster, stderr: str, line: str
+) -> None:
+    fake.refuse("get", stderr)
+    stage = _stage(tmp_path)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(node_wait_seconds=1)))
+    )
+
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.nodes-not-ready"
+    assert run.response.reason.summary == (
+        "The cluster had no Ready node for every placed host in time."
+    )
+    assert f"the last node read failed: {line}\n" in run.diagnostic
+    assert "unrecorded" not in run.diagnostic
+    assert VIRTUAL.server not in run.diagnostic
+
+
 def test_cd_a_kubectl_failure_is_machinery_and_still_deletes_the_namespace(
     tmp_path: Path, fake: _FakeCluster
 ) -> None:
@@ -299,6 +492,7 @@ def test_cd_a_kubectl_failure_is_machinery_and_still_deletes_the_namespace(
     assert run.response.execution_conclusion == "failed"
     assert run.response.reason is not None
     assert run.response.reason.code == "sdi.cd.cluster-error"
+    assert run.response.reason.summary == "kubectl failed against the cluster."
     assert run.evidence is None
     assert "error: the fake cluster refused" in run.diagnostic
     assert [call["argv"][7] for call in fake.calls()][-2:] == ["apply", "delete"]
@@ -406,6 +600,7 @@ def test_cd_a_poll_the_work_limit_cuts_off_keeps_the_last_observation(
     assert "the work limit ran out in the wait for Running pods: cd-xycar" in (
         run.diagnostic
     )
+    assert "no pull lines: kubectl get: no time left to run it" in run.diagnostic
     assert [call["argv"][7] for call in fake.calls()] == [
         "get",
         "create",
@@ -495,6 +690,292 @@ def test_cd_a_cluster_silent_after_its_pods_ran_names_no_work_limit(
 def test_cd_the_minimum_work_limit_fits_the_longest_node_wait_and_two_calls() -> None:
     assert STAGES["cd"].grant.minimum_work_limit_seconds == (
         TEARDOWN_MARGIN_SECONDS
-        + STAND_IN.node_wait_seconds
+        + VIRTUAL.node_wait_seconds
         + 2 * KUBECTL_TIMEOUT_SECONDS
     )
+
+
+def _pulled(service_id: str, message: str) -> dict[str, Any]:
+    return {
+        "involvedObject": {"kind": "Pod", "name": f"{service_id}-pod"},
+        "reason": "Pulled",
+        "message": message,
+        "firstTimestamp": "2026-12-13T11:09:47Z",
+    }
+
+
+def test_cd_the_diagnostic_names_each_placements_pull(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(
+        events={
+            "items": [
+                _pulled(
+                    "cd-waffle",
+                    'Successfully pulled image "registry:5000/sdi/cd-waffle@'
+                    f'{ARM64}" in 1m2.5s (1m2.5s including waiting).',
+                ),
+                _pulled(
+                    "cd-xycar",
+                    'Container image "registry:5000/sdi/cd-xycar@'
+                    f'{AMD64}" already present on machine',
+                ),
+            ]
+        }
+    )
+    stage = _stage(tmp_path)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert "cd-waffle: pulled in 1m2.5s\ncd-xycar: image already present\n" in (
+        run.diagnostic
+    )
+
+
+@pytest.mark.parametrize(
+    ("fail", "line"),
+    [
+        (
+            methodcaller("refuse", "events"),
+            "no pull lines: error: the fake cluster refused",
+        ),
+        (
+            methodcaller("slow", "events", 13),
+            "no pull lines: kubectl get did not answer within 4 s",
+        ),
+        (
+            methodcaller("answer", events={"kind": "Status"}),
+            "no pull lines: kubectl get events printed no event list",
+        ),
+    ],
+    ids=["refused", "silent", "no-event-list"],
+)
+def test_cd_a_failed_events_read_is_no_cluster_error_and_keeps_the_teardown(
+    tmp_path: Path,
+    fake: _FakeCluster,
+    monkeypatch: pytest.MonkeyPatch,
+    fail: methodcaller,
+    line: str,
+) -> None:
+    monkeypatch.setattr(_cd_adapter, "KUBECTL_TIMEOUT_SECONDS", 4)
+    monkeypatch.setattr(_cd_adapter, "TEARDOWN_MARGIN_SECONDS", 12)
+    fail(fake)
+    stage = _stage(tmp_path, work_limit_seconds=12 + 10)
+
+    run = stage.run(
+        serve("cd", partial(deploy, cluster=fake.cluster(settle_seconds=0)))
+    )
+
+    assert run.response.execution_conclusion == "succeeded"
+    assert run.evidence is not None
+    assert run.evidence.domain_outcome == "succeeded"
+    assert f"{line}\n" in run.diagnostic
+    assert [call["argv"][7:9] for call in fake.calls()][-2:] == [
+        ["get", "events"],
+        ["delete", "namespace"],
+    ]
+
+
+ON_DEVICE = {"cd-waffle": "waffle", "cd-orin": "orin"}
+MACHINE_IDS = {"burger": "c" * 32, "orin": "a" * 32, "waffle": "b" * 32}
+INVENTORY = "".join(
+    f'{host}-01:\n  host: {host}\n  machine_id: "{machine_id}"\n'
+    for host, machine_id in MACHINE_IDS.items()
+)
+
+
+def _device_nodes(**reported: dict[str, Any]) -> dict[str, Any]:
+    """Answer with the recorded nodes as arm64 units, changed as `reported` says."""
+    nodes = copy.deepcopy(_nodes(DEVICE.hosts))
+    for item in nodes["items"]:
+        name = item["metadata"]["name"]
+        item["status"]["nodeInfo"] |= {
+            "machineID": MACHINE_IDS[name],
+            "architecture": "arm64",
+        }
+        change = reported.get(name, {})
+        item["metadata"]["labels"] |= change.get("labels", {})
+        item["status"]["nodeInfo"] |= change.get("nodeInfo", {})
+    return nodes
+
+
+def _device_run(
+    tmp_path: Path, fake: _FakeCluster, inventory: str | None = INVENTORY
+) -> CdRun:
+    path = tmp_path / "cd-device-inventory"
+    if inventory is not None:
+        path.write_text(inventory)
+    cluster = replace(
+        DEVICE,
+        kubeconfig=fake.root / "kubeconfig.yaml",
+        inventory=path,
+        settle_seconds=0,
+    )
+    stage = CdStage(tmp_path / "stage", str(uuid.uuid4()))
+    stage.write(
+        ON_DEVICE,
+        [built(service_id, {"arm64": ARM64}) for service_id in ON_DEVICE],
+        profile="waffle-jetson-arm64",
+    )
+    return stage.run(serve("cd", partial(deploy, cluster=cluster)))
+
+
+def _refused_before_the_namespace(
+    tmp_path: Path, fake: _FakeCluster, line: str, inventory: str | None = INVENTORY
+) -> None:
+    fake.refuse("create", "error: the fake device cluster takes no deployment")
+
+    run = _device_run(tmp_path, fake, inventory)
+
+    assert f"{line}\n" in run.diagnostic
+    assert run.response.execution_conclusion == "failed"
+    assert run.response.reason is not None
+    assert run.response.reason.code == "sdi.cd.node-identity-mismatch"
+    assert run.evidence is None
+    assert "create" not in [call["argv"][7] for call in fake.calls()]
+
+
+def test_cd_a_device_run_names_the_unit_behind_each_placed_host(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(
+        nodes=_device_nodes(),
+        pods={
+            "items": [
+                {
+                    "metadata": {
+                        "name": f"{service_id}-pod",
+                        "labels": {"sdi/service": service_id},
+                    },
+                    "spec": {"nodeName": host},
+                    "status": {
+                        "phase": "Running",
+                        "containerStatuses": [
+                            {
+                                "imageID": f"registry:5000/sdi/{service_id}@{ARM64}",
+                                "restartCount": 0,
+                                "state": {"running": {}},
+                                "lastState": {},
+                            }
+                        ],
+                    },
+                }
+                for service_id, host in ON_DEVICE.items()
+            ]
+        },
+    )
+
+    run = _device_run(tmp_path, fake)
+
+    assert run.evidence is not None
+    assert run.evidence.domain_outcome == "succeeded"
+    assert run.evidence.cluster_kind == "device"
+    assert [
+        (item.host, item.unit, item.machine_id) for item in run.evidence.nodes or []
+    ] == [("orin", "orin-01", "a" * 32), ("waffle", "waffle-01", "b" * 32)]
+    digest = hashlib.sha256(INVENTORY.encode()).hexdigest()
+    assert f"inventory_sha256: {digest}" in run.diagnostic.splitlines()
+
+
+def test_cd_a_device_node_missing_from_the_inventory_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(waffle={"nodeInfo": {"machineID": "d" * 32}}))
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        f"node waffle reported machine ID {'d' * 32}, which no unit in the device "
+        "inventory has",
+    )
+
+
+def test_cd_a_device_node_on_another_units_machine_id_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    inventory = INVENTORY.replace("host: waffle", "host: xycar")
+    fake.answer(nodes=_device_nodes())
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        f"node waffle reported machine ID {'b' * 32}, which the device inventory "
+        "gives unit waffle-01 on host xycar",
+        inventory,
+    )
+
+
+def test_cd_a_device_node_of_another_architecture_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"architecture": "amd64"}}))
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        "node orin reported architecture 'amd64', but the profile host orin is arm64",
+    )
+
+
+def test_cd_two_device_nodes_sharing_a_machine_id_stop_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(burger={"nodeInfo": {"machineID": "b" * 32}}))
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        f"node waffle shares machine ID {'b' * 32} with node burger",
+    )
+
+
+def test_cd_two_device_nodes_sharing_a_host_label_stop_before_deploying(
+    tmp_path: Path, fake: _FakeCluster
+) -> None:
+    fake.answer(nodes=_device_nodes(burger={"labels": {"sdi/host": "orin"}}))
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        "nodes burger, orin share the sdi/host label orin",
+    )
+
+
+@pytest.mark.parametrize(
+    "machine_id", ["uninitialized", "A" * 32, ""], ids=["literal", "upper", "empty"]
+)
+def test_cd_a_device_machine_id_the_contract_rejects_is_a_mismatch_not_a_crash(
+    tmp_path: Path, fake: _FakeCluster, machine_id: str
+) -> None:
+    fake.answer(nodes=_device_nodes(orin={"nodeInfo": {"machineID": machine_id}}))
+
+    _refused_before_the_namespace(
+        tmp_path,
+        fake,
+        f"node orin reported machine ID {machine_id!r}, not 32 lowercase hex "
+        "characters",
+    )
+
+
+@pytest.mark.parametrize(
+    ("inventory", "line"),
+    [
+        (None, "the device inventory is not mounted"),
+        (
+            INVENTORY.replace("c" * 32, "a" * 32),
+            (
+                "the device inventory gives units burger-01, orin-01 the same "
+                f"machine_id {'a' * 32}"
+            ),
+        ),
+    ],
+    ids=["absent", "duplicate-machine-id"],
+)
+def test_cd_a_device_run_without_a_usable_inventory_stops_before_deploying(
+    tmp_path: Path, fake: _FakeCluster, inventory: str | None, line: str
+) -> None:
+    fake.answer(nodes=_device_nodes())
+
+    _refused_before_the_namespace(tmp_path, fake, line, inventory)

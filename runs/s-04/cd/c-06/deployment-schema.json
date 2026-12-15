@@ -1,0 +1,47 @@
+{
+  "blueprint_id": "s-04-tc-03-c-06-cd",
+  "combination_id": "C-06",
+  "deployment_schema_id": "s-04-tc-03-c-06-cd",
+  "evidence_basis": "fixture",
+  "placements": [
+    {
+      "artifact_id": "jazzy-debs",
+      "host": "burger",
+      "service_id": "nav2-localization",
+      "status": "resolved"
+    },
+    {
+      "artifact_id": "jazzy-debs-burger",
+      "host": "orin",
+      "service_id": "nav2-navigation",
+      "status": "resolved"
+    }
+  ],
+  "profile_basis": "declared",
+  "profile_id": "burger-jetson-arm64",
+  "scenario_id": "S-04",
+  "schema_version": "sdi.deployment-schema/v1",
+  "source_inputs": [
+    {
+      "sha256": "2af75ef28874f9833b786b26cecf59b4f343276bdfbf4da6e64f166ff0b78e71",
+      "slot": "run_request"
+    },
+    {
+      "sha256": "852e614e8eb9795c775ce61fe55ca507c39a2e40de40be897efe0e6ce1704b55",
+      "slot": "requirements_specification"
+    },
+    {
+      "sha256": "4730759917266258bf34d7c612f7271167a4cda669e22071e1bee494f3d97149",
+      "slot": "target_profile"
+    },
+    {
+      "sha256": "bd42ef5e65afbd66333b33071013fef38363b0268b8569e688474b603122b4d7",
+      "slot": "service_repository"
+    },
+    {
+      "sha256": "1b311ca6d746ebb4382ee6e8417e13e4f0da45a6ca29568ba75b7e1d15b9aa68",
+      "slot": "composition_settings"
+    }
+  ],
+  "testcase_id": "TC-03"
+}

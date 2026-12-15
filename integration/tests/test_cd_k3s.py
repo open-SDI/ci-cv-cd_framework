@@ -1,4 +1,4 @@
-"""The CD adapter against the session's K3s stand-in cluster.
+"""The CD adapter against the session's K3s virtual cluster.
 
 Each test pushes its own images to the session registry, runs the adapter from
 the host with the host kubectl, and leaves its request, evidence, diagnostic,
@@ -7,22 +7,25 @@ and applied YAML under its temporary directory.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
 import threading
 import time
 import uuid
+from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Self, cast
+from urllib.parse import urljoin
 
 import pytest
 import requests
 
 from sdi_pipeline_integration import _cd_adapter
 from sdi_pipeline_integration._adapter_kit import DomainAdapter, serve
-from sdi_pipeline_integration._cd_adapter import Cluster, deploy
-from sdi_pipeline_integration._cd_deployment import manifest_yaml
+from sdi_pipeline_integration._cd_adapter import deploy
+from sdi_pipeline_integration._cd_deployment import VIRTUAL, manifest_yaml
 from sdi_pipeline_integration._domain_contracts import (
     DeployedPlacement,
     FailedPlacement,
@@ -60,6 +63,11 @@ INDEX_TYPES = (
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
 )
+MANIFEST_TYPES = (
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+)
+GO_DURATION = r"(\d+(\.\d+)?(ns|us|\u00b5s|ms|s|m|h))+"
 ARCHITECTURES = {"waffle": "arm64", "xycar": "amd64"}
 NAMESPACE_GONE_SECONDS = 180
 
@@ -102,10 +110,57 @@ def _push(
     return platforms
 
 
+def _push_unpulled(cluster: SessionCluster, service_id: str) -> str:
+    """Give the amd64 pause image a config no node holds, so its first pull is cold."""
+    amd64 = _push(cluster, service_id, RUNS_UNTIL_STOPPED)["amd64"]
+    repository = f"{cluster.registry_url}/v2/sdi/{service_id}"
+    read = requests.get(
+        f"{repository}/manifests/{amd64}",
+        headers={"Accept": ", ".join(MANIFEST_TYPES)},
+        timeout=30,
+    )
+    read.raise_for_status()
+    manifest = read.json()
+    config = requests.get(
+        f"{repository}/blobs/{manifest['config']['digest']}", timeout=30
+    )
+    config.raise_for_status()
+    image = config.json()
+    image.setdefault("config", {})["Labels"] = {"sdi.k3s.run": str(uuid.uuid4())}
+    blob = json.dumps(image).encode()
+    blob_digest = f"sha256:{hashlib.sha256(blob).hexdigest()}"
+    upload = requests.post(f"{repository}/blobs/uploads/", timeout=30)
+    upload.raise_for_status()
+    requests.put(
+        urljoin(f"{cluster.registry_url}/", upload.headers["Location"]),
+        params={"digest": blob_digest},
+        data=blob,
+        headers={"Content-Type": "application/octet-stream"},
+        timeout=30,
+    ).raise_for_status()
+    manifest["config"] |= {"digest": blob_digest, "size": len(blob)}
+    body = json.dumps(manifest).encode()
+    requests.put(
+        f"{repository}/manifests/unpulled",
+        data=body,
+        headers={"Content-Type": read.headers["Content-Type"]},
+        timeout=30,
+    ).raise_for_status()
+    return f"sha256:{hashlib.sha256(body).hexdigest()}"
+
+
 def _adapter(cluster: SessionCluster, **timing: float) -> DomainAdapter:
     return serve(
         "cd",
-        partial(deploy, cluster=Cluster(cluster.server, cluster.kubeconfig, **timing)),
+        partial(
+            deploy,
+            cluster=replace(
+                VIRTUAL,
+                server=cluster.server,
+                kubeconfig=cluster.kubeconfig,
+                **timing,
+            ),
+        ),
     )
 
 
@@ -208,7 +263,7 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
     assert run.response.execution_conclusion == "succeeded"
     evidence = run.evidence
     assert evidence is not None
-    assert (evidence.domain_outcome, evidence.cluster_kind) == ("succeeded", "stand_in")
+    assert (evidence.domain_outcome, evidence.cluster_kind) == ("succeeded", "virtual")
     observed = {
         item["metadata"]["labels"]["sdi/service"]: item
         for item in (observer.pods or {"items": []})["items"]
@@ -229,6 +284,31 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
         assert image_digest(status["imageID"]) == pinned
         assert status["restartCount"] == 0
         assert f"{record.service_id}: Running after" in run.diagnostic
+    nodes = json.loads(cluster.kubectl("get", "nodes", "-o", "json").stdout)
+    reported = {
+        item["metadata"]["name"]: item["status"]["nodeInfo"] for item in nodes["items"]
+    }
+    assert [
+        (
+            item.host,
+            item.machine_id,
+            item.os_image,
+            item.kernel_version,
+            item.architecture,
+            item.kubelet_version,
+        )
+        for item in evidence.nodes or []
+    ] == [
+        (
+            host,
+            reported[host]["machineID"],
+            reported[host]["osImage"],
+            reported[host]["kernelVersion"],
+            reported[host]["architecture"],
+            reported[host]["kubeletVersion"],
+        )
+        for host in sorted(placed.values())
+    ]
     applied = {
         item["metadata"]["name"]: json.loads(
             item["metadata"]["annotations"][
@@ -246,6 +326,34 @@ def test_cd_a_composition_with_an_arm64_host_deploys_and_passes(
         assert metadata.pop("annotations") == {}
         assert applied[name] == item
     _assert_namespace_gone(cluster, stage.namespace)
+
+
+def test_cd_a_repeat_run_finds_the_image_its_cold_run_pulled(
+    cluster: SessionCluster, tmp_path: Path
+) -> None:
+    service_id = "k3s-pull"
+    digest = _push_unpulled(cluster, service_id)
+    diagnostics: list[str] = []
+    for name in ("cold", "warm"):
+        stage = CdStage(tmp_path / name, str(uuid.uuid4()))
+        stage.write(
+            {service_id: "xycar"},
+            [built(service_id, {"amd64": digest})],
+            profile="waffle-xycar-amd64",
+        )
+        run = stage.run(_adapter(cluster, settle_seconds=5))
+        assert run.evidence is not None
+        assert run.evidence.domain_outcome == "succeeded", run.diagnostic
+        _assert_namespace_gone(cluster, stage.namespace)
+        diagnostics.append(run.diagnostic)
+    cold, warm = diagnostics
+
+    assert re.search(rf"^{service_id}: pulled in {GO_DURATION}$", cold, re.MULTILINE), (
+        cold
+    )
+    assert re.search(rf"^{service_id}: image already present$", warm, re.MULTILINE), (
+        warm
+    )
 
 
 def test_cd_a_bad_digest_fails_with_an_image_pull_detail(
@@ -268,6 +376,7 @@ def test_cd_a_bad_digest_fails_with_an_image_pull_detail(
     assert isinstance(record, FailedPlacement)
     assert re.search(r"ImagePullBackOff|ErrImagePull", record.detail), record.detail
     assert record.k8s_reason in {"ErrImagePull", "ImagePullBackOff"}, record
+    assert "k3s-bad-digest: no pull event recorded\n" in run.diagnostic
     _assert_detail_is_clean(record.detail)
     _assert_namespace_gone(cluster, stage.namespace)
 

@@ -13,7 +13,8 @@ import json
 import os
 import shutil
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,11 +35,8 @@ from tests._stub_provider import (
     stub_provider,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 SERVICE_REPOSITORY = REPOSITORY_ROOT / "service-repository"
-PROFILE = REPOSITORY_ROOT / "profiles/s-04/waffle-jetson-arm64.yaml"
+PROFILE = Path(__file__).parent / "data/proposal-target-profile.yaml"
 REQUIREMENTS = REPOSITORY_ROOT / "requirements/s-04/deliver-book-to-joe.md"
 INPUTS = [
     "--target-profile",
@@ -278,18 +276,18 @@ def test_the_context_budget_bounds_discovery_and_says_what_it_left_out(
     tmp_path: Path,
 ) -> None:
     completed, evidence = _stub_generate(
-        tmp_path, BODIES["off-schema"], max_context_bytes=4000
+        tmp_path, BODIES["off-schema"], max_context_bytes=5000
     )
 
     assert completed.returncode == 1
-    assert evidence["settings"]["max_context_bytes"] == 4000
+    assert evidence["settings"]["max_context_bytes"] == 5000
     discovery = evidence["discovery"]
     # The orchestrator's navigation goal admits navigation; its inputs no longer fit.
     assert [item["service_id"] for item in discovery["selected"]] == ["nav2-navigation"]
     assert discovery["selected"][0]["reason"] == (
         "provides action_clients /navigate_to_pose of orchestrator"
     )
-    assert discovery["budget"]["used"] <= 4000
+    assert discovery["budget"]["used"] <= 5000
     assert {"service_id": "nav2-localization", "reason": "budget"} in (
         discovery["omitted"]
     )

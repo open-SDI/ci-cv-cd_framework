@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
@@ -825,12 +825,15 @@ def service_repository_source(root: Path) -> StageInputSource:
 class SuppliedInputs:
     """The operator-supplied inputs a run names; only granted Stages read them.
 
-    An omitted composition config selects the committed default.
+    An omitted composition config selects the committed default. A frozen
+    inputs directory, read at the resolved commit, stands in for the Stages that
+    would produce a Stage's other inputs.
     """
 
     service_repository: Path | None = None
     composition_config: str | None = None
     generator: str | None = None
+    frozen_inputs: str | None = None
 
 
 def _composition_config(
@@ -868,6 +871,25 @@ def _resolve_supplied_slot(
     raise InputError(msg)
 
 
+def _frozen_source(
+    repository: GitRepository, directory: str, name: str
+) -> StageInputSource:
+    validate_repository_path(directory)
+    slot = SLOT_BY_NAME[name]
+    blob = repository.read_regular_file(f"{directory}/{slot.file_name}")
+    source = StageInputSource(
+        source_path=blob.path,
+        media_type=slot.media_type,
+        schema_version=slot.schema_version,
+        content=blob.content,
+    )
+    document = _validate_source_model(SLOT_MODELS[name], source).model_dump(mode="json")
+    if contains_sensitive_contract_material(document):
+        msg = f"frozen input {blob.path} contains sensitive material"
+        raise InputError(msg)
+    return replace(source, producer_implementation_mode=document["evidence_basis"])
+
+
 def stage_inputs(
     repository: GitRepository,
     identified: Mapping[str, Any],
@@ -875,10 +897,11 @@ def stage_inputs(
     *,
     stage: StageName,
 ) -> dict[str, StageInputSource]:
-    """Capture only the committed and supplied inputs granted to one Stage.
+    """Capture only the committed, supplied, and frozen inputs granted to one Stage.
 
-    Supplied inputs are resolved here and nowhere else, so a Stage that is not
-    granted the service repository never reads it.
+    Supplied and frozen inputs are resolved here and nowhere else, so a Stage
+    never reads one it is not granted. Without frozen inputs, a Stage-produced
+    slot is left for the producing Stage's accepted output to fill.
     """
     committed = committed_stage_sources(repository, identified)
     sources: dict[str, StageInputSource] = {}
@@ -888,6 +911,8 @@ def stage_inputs(
             sources[name] = committed[name]
         elif origin == "supplied":
             sources[name] = _resolve_supplied_slot(repository, supplied, name, stage)
+        elif supplied.frozen_inputs is not None:
+            sources[name] = _frozen_source(repository, supplied.frozen_inputs, name)
     return sources
 
 
@@ -915,6 +940,11 @@ def reject_ungranted_supplied_inputs(
         if given and slot not in granted:
             msg = f"the {stage} Stage is not granted a supplied {label}"
             raise InputError(msg)
+    if supplied.frozen_inputs is not None and not any(
+        SLOT_BY_NAME[name].origin in STAGES for name in granted
+    ):
+        msg = f"the {stage} Stage is not granted a Stage-produced input to freeze"
+        raise InputError(msg)
 
 
 def composition_settings_source(

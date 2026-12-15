@@ -8,6 +8,8 @@ config=$root/config/local/controller.env
 project_name=${COMPOSE_PROJECT_NAME:-sdi-jenkins}
 prebuilt=
 cv_warm=true
+JENKINS_CD_DEVICE_KUBECONFIG_FILE=
+JENKINS_CD_DEVICE_INVENTORY_FILE=
 k3s_services='k3s-xycar k3s-burger k3s-waffle k3s-orin'
 
 fail() {
@@ -17,8 +19,13 @@ fail() {
 
 usage() {
     printf '%s\n' \
-        'usage: stack [--config PATH] [--project-name NAME] [--prebuilt] [--no-cv-warm] setup|preflight|validate|build|start-controller|start|stop|status|logs|destroy|smoke|quiesce|resume|verify-live|exercise-live|reconcile-agent AGENT|register-runner upstream|fork [--name NAME] [--replace]'
+        'usage: stack [--config PATH] [--project-name NAME] [--prebuilt] [--no-cv-warm] setup|preflight|validate|build|start-controller|start|stop|status|logs|destroy|smoke|quiesce|resume|verify-live|exercise-live|reconcile-agent AGENT|register-runner upstream|fork [--name NAME] [--replace]|run-stage image_build|cv|cd --run-request PATH --frozen-inputs DIR'
 }
+
+command_line=$0
+for argument do
+    command_line="$command_line $argument"
+done
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -67,6 +74,10 @@ reconcile_agent=
 runner=
 runner_name=
 runner_replace=
+run_stage=
+run_service=
+run_request=
+frozen_inputs=
 if [ "$action" = reconcile-agent ]; then
     [ "$#" -eq 1 ] || fail 'reconcile-agent requires one Domain agent name'
     reconcile_agent=$1
@@ -100,6 +111,30 @@ elif [ "$action" = register-runner ]; then
     case "$runner_name" in
         ''|*[!A-Za-z0-9_.-]*) fail 'the runner name contains an invalid character' ;;
     esac
+elif [ "$action" = run-stage ]; then
+    [ "$#" -ge 1 ] || fail 'run-stage requires a Stage: image_build, cv, or cd'
+    run_stage=$1
+    shift
+    case "$run_stage" in
+        image_build) run_service=image-build ;;
+        cv|cd) run_service=$run_stage ;;
+        *) fail 'run-stage accepts image_build, cv, or cd' ;;
+    esac
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --run-request|--frozen-inputs)
+                [ "$#" -ge 2 ] || fail "$1 requires a repository path"
+                case "$1" in
+                    --run-request) run_request=$2 ;;
+                    --frozen-inputs) frozen_inputs=$2 ;;
+                esac
+                shift 2
+                ;;
+            *) fail "run-stage does not accept $1" ;;
+        esac
+    done
+    [ -n "$run_request" ] || fail 'run-stage requires --run-request PATH'
+    [ -n "$frozen_inputs" ] || fail 'run-stage requires --frozen-inputs DIR'
 elif [ "$#" -ne 0 ]; then
     fail "$action accepts no arguments"
 fi
@@ -116,6 +151,38 @@ if [ "$action" = smoke ]; then
     exec "$root/bin/smoke"
 fi
 
+# A single-Stage run reads the commit through the checkout's .git, so the
+# checkout must be the committed local main the run names.
+if [ "$action" = run-stage ]; then
+    [ "$project_name" != sdi-jenkins ] || \
+        fail 'run-stage refuses the live sdi-jenkins project; pass --project-name sdi-jenkins-verify'
+    case "$repository_root/" in
+        */.claude/worktrees/*)
+            fail 'run-stage refuses a .claude/worktrees/ checkout, whose .git is a file; run it from the main checkout'
+            ;;
+    esac
+    [ -d "$repository_root/.git" ] || \
+        fail 'run-stage needs a checkout whose .git is a directory'
+    checkout_status=$(git -C "$repository_root" status --porcelain=v1 \
+        --untracked-files=all) || fail 'cannot read the checkout state'
+    [ -z "$checkout_status" ] || \
+        fail 'run-stage refuses a dirty checkout; commit or remove every change first'
+    head_ref=$(git -C "$repository_root" symbolic-ref --quiet HEAD) || head_ref=
+    [ "$head_ref" = refs/heads/main ] || \
+        fail 'run-stage runs only the commit at local main; switch to main first'
+fi
+
+# The CD adapter checks a device cluster's nodes against the device inventory,
+# so a device stack names both files or neither.
+require_device_pair() {
+    if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] && [ -z "$JENKINS_CD_DEVICE_INVENTORY_FILE" ]; then
+        fail 'a device stack sets JENKINS_CD_DEVICE_INVENTORY_FILE as well as JENKINS_CD_DEVICE_KUBECONFIG_FILE; see deployment/jenkins/config/device-inventory.example.yaml'
+    fi
+    if [ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] && [ -n "$JENKINS_CD_DEVICE_INVENTORY_FILE" ]; then
+        fail 'JENKINS_CD_DEVICE_INVENTORY_FILE applies only to a device stack, whose controller.env sets JENKINS_CD_DEVICE_KUBECONFIG_FILE'
+    fi
+}
+
 if [ "$action" = setup ]; then
     local_config_directory=$(dirname "$config")
     install -d -m 700 "$local_config_directory"
@@ -123,12 +190,21 @@ if [ "$action" = setup ]; then
         install -m 600 "$root/config/controller.env.example" "$config"
         printf '%s\n' 'Created private scaffold configuration from the reviewed example.'
     else
+        while IFS='=' read -r key value; do
+            case "$key" in
+                JENKINS_CD_DEVICE_KUBECONFIG_FILE) JENKINS_CD_DEVICE_KUBECONFIG_FILE=$value ;;
+                JENKINS_CD_DEVICE_INVENTORY_FILE) JENKINS_CD_DEVICE_INVENTORY_FILE=$value ;;
+            esac
+        done < "$config"
+        require_device_pair
         printf '%s\n' 'Scaffold configuration already exists; no files changed.'
     fi
     exit 0
 fi
 
 compose() {
+    [ -z "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ] || \
+        set -- --file "$root/compose.device.yaml" "$@"
     docker compose \
         --project-name "$project_name" \
         --project-directory "$root" \
@@ -197,7 +273,7 @@ case "$action" in
         case "$action" in
             stop)
                 compose rm --force --stop --volumes $k3s_services >/dev/null 2>&1 || \
-                    fail 'cannot remove the K3s stand-in cluster'
+                    fail 'cannot remove the K3s virtual cluster'
                 container_ids=$(compose ps --all --quiet 2>/dev/null) || \
                     fail 'cannot inspect the stack before shutdown'
                 compose stop --timeout 60 >/dev/null 2>&1 || \
@@ -235,6 +311,8 @@ JENKINS_IMAGE_BUILD_AGENT_SECRET_FILE=
 JENKINS_CV_AGENT_SECRET_FILE=
 JENKINS_CD_AGENT_SECRET_FILE=
 GITHUB_RUNNERS=
+JENKINS_CD_DEVICE_KUBECONFIG_FILE=
+JENKINS_CD_DEVICE_INVENTORY_FILE=
 
 while IFS='=' read -r key value; do
     case "$key" in
@@ -255,6 +333,8 @@ while IFS='=' read -r key value; do
         JENKINS_CV_AGENT_SECRET_FILE) JENKINS_CV_AGENT_SECRET_FILE=$value ;;
         JENKINS_CD_AGENT_SECRET_FILE) JENKINS_CD_AGENT_SECRET_FILE=$value ;;
         GITHUB_RUNNERS) GITHUB_RUNNERS=$value ;;
+        JENKINS_CD_DEVICE_KUBECONFIG_FILE) JENKINS_CD_DEVICE_KUBECONFIG_FILE=$value ;;
+        JENKINS_CD_DEVICE_INVENTORY_FILE) JENKINS_CD_DEVICE_INVENTORY_FILE=$value ;;
         *) fail "unknown configuration key: $key" ;;
     esac
 done < "$config"
@@ -358,6 +438,19 @@ runner_services=${runner_services# }
 proxy_services=${proxy_services# }
 COMPOSE_PROFILES=$(printf '%s' "$runner_services" | tr ' ' ',')
 export COMPOSE_PROFILES
+
+# A device stack is never started, so no GitHub-dispatched pipeline can reach
+# the robots; its CD runs only through run-stage.
+require_device_pair
+cluster_kind=virtual
+if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ]; then
+    cluster_kind=device
+    case "$action" in
+        start|start-controller|register-runner|reconcile-agent|resume)
+            fail "$action refuses a device stack, whose controller.env sets JENKINS_CD_DEVICE_KUBECONFIG_FILE; run CD on it with run-stage cd"
+            ;;
+    esac
+fi
 
 load_installation() {
     [ -f "$installation" ] || fail 'reviewed installation authority is missing'
@@ -644,6 +737,10 @@ case "$action" in
         done
         ;;
 esac
+if [ -n "$JENKINS_CD_DEVICE_KUBECONFIG_FILE" ]; then
+    validate_secret_file "$JENKINS_CD_DEVICE_KUBECONFIG_FILE"
+    validate_secret_file "$JENKINS_CD_DEVICE_INVENTORY_FILE"
+fi
 
 command -v docker >/dev/null 2>&1 || fail 'Docker Engine is required'
 command -v uv >/dev/null 2>&1 || fail 'uv is required'
@@ -673,7 +770,8 @@ export JENKINS_ADMIN_PASSWORD_FILE JENKINS_HANDOFF_PASSWORD_FILE
 export JENKINS_OPENAI_API_KEY_FILE
 export JENKINS_INTEGRATION_AGENT_SECRET_FILE JENKINS_CI_AGENT_SECRET_FILE
 export JENKINS_IMAGE_BUILD_AGENT_SECRET_FILE JENKINS_CV_AGENT_SECRET_FILE
-export JENKINS_CD_AGENT_SECRET_FILE
+export JENKINS_CD_AGENT_SECRET_FILE JENKINS_CD_DEVICE_KUBECONFIG_FILE
+export JENKINS_CD_DEVICE_INVENTORY_FILE
 export JENKINS_COMPOSITION_AGENT_IMAGE JENKINS_IMAGE_BUILD_AGENT_IMAGE
 export JENKINS_CV_AGENT_IMAGE JENKINS_CD_AGENT_IMAGE
 export JENKINS_AGENT_NETWORK_INTERNAL
@@ -809,6 +907,208 @@ refuse_active_runner_job() {
         fail 'a GitHub runner is executing a handoff job; retry after it finishes'
 }
 
+# compose run --rm removes the container only while its client still runs, so
+# an interrupted run stops the container itself: docker stop sends SIGTERM and
+# the Stage's own cleanup runs before the container exits.
+# A client that has exited stays a zombie until wait, which kill -0 still finds.
+stage_run_client_running() {
+    [ -n "$run_pid" ] || return 1
+    client_state=$(ps -o stat= -p "$run_pid" 2>/dev/null) || return 1
+    case "$client_state" in
+        Z*) return 1 ;;
+    esac
+}
+
+interrupt_stage_run() {
+    trap '' HUP INT TERM
+    # The container may not exist yet, so retry while its client still runs.
+    while stage_run_client_running; do
+        ! docker stop --time 60 "$run_container" >/dev/null 2>&1 || break
+        sleep 1
+    done
+    [ -z "$run_pid" ] || wait "$run_pid" || :
+    docker rm "$run_container" >/dev/null 2>&1 || :
+    printf 'stack: run-stage interrupted; evidence in %s\n' "$evidence" >&2
+    exit "$1"
+}
+
+# The Orin's namespaces outlive the run that made them, and its delete does not
+# wait, so a device run starts only once no sdi-* namespace is left.
+require_no_device_namespaces() {
+    namespaces=$(compose run --rm --no-deps -T --entrypoint kubectl cd \
+        --kubeconfig /run/secrets/cd-device-kubeconfig \
+        --server https://k3s-orin:6443 --cache-dir /tmp/kubectl-cache \
+        --request-timeout=20s get namespaces --no-headers \
+        --output custom-columns=NAME:.metadata.name,PHASE:.status.phase \
+        </dev/null) || \
+        fail 'run-stage cannot reach the cluster at https://k3s-orin:6443; check the cable, the Orin, and the kubeconfig in JENKINS_CD_DEVICE_KUBECONFIG_FILE'
+    left=
+    names=
+    while read -r name phase; do
+        case "$name" in
+            sdi-*)
+                left="$left $name ($phase)"
+                names="$names $name"
+                ;;
+        esac
+    done <<EOF
+$namespaces
+EOF
+    [ -z "$names" ] || \
+        fail "run-stage refuses a device cluster that still has sdi-* namespaces:$left; clear them on the Orin with: sudo k3s kubectl delete namespace$names"
+    printf '%s\n' 'run-stage: no sdi-* namespaces left on the device cluster'
+}
+
+require_running_services() {
+    [ "$run_stage:$cluster_kind" != cd:device ] || return 0
+    case "$run_stage" in
+        image_build) needed='registry buildkitd' ;;
+        cv) needed='registry cv-engine' ;;
+        cd) needed="registry $k3s_services" ;;
+    esac
+    running=$(docker ps --filter "label=com.docker.compose.project=$project_name" \
+        --filter label=com.docker.compose.oneoff=False --filter status=running \
+        --format '{{.Label "com.docker.compose.service"}} {{.ID}}') || \
+        fail "cannot inspect the containers of the stack $project_name"
+    stopped=
+    for service in $needed; do
+        case "
+$running" in
+            *"
+$service "*) ;;
+            *) stopped="$stopped $service" ;;
+        esac
+    done
+    [ -z "$stopped" ] || \
+        fail "run-stage $run_stage needs these services of the stack $project_name running:$stopped; start it with: deployment/jenkins/bin/stack --config $config --project-name $project_name start"
+    registry_container=$(printf '%s\n' "$running" | sed -n 's/^registry //p')
+}
+
+require_frozen_images() {
+    [ "$run_stage:$cluster_kind" = cd:virtual ] || return 0
+    frozen_result=$frozen_inputs/image-build-result.json
+    pins=$(uv run --project "$repository_root/integration" --frozen --quiet \
+        sdi-integration image-pins --result "$repository_root/$frozen_result") || \
+        fail "cannot read the image pins of $frozen_result"
+    set --
+    while read -r repository digest platforms; do
+        for pinned in "$digest" $platforms; do
+            set -- "$@" "$repository@$pinned"
+        done
+    done <<EOF
+$pins
+EOF
+    missing=$(docker exec "$registry_container" sh -c '
+for reference do
+    wget -q --spider --header "Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" \
+        "http://127.0.0.1:5000/v2/${reference%@*}/manifests/${reference#*@}" 2>/dev/null ||
+        printf "%s\n" "$reference"
+done
+' sh "$@") || fail "cannot query the pipeline registry of $project_name"
+    [ -z "$missing" ] || \
+        fail "the pipeline registry of $project_name is missing $(printf '%s' "$missing" | tr '\n' ' '); seed the frozen images with: deployment/jenkins/bin/frozen-images --project-name $project_name seed --result $frozen_result --archive DIR, where DIR is the archive that $frozen_inputs/provenance.md names"
+}
+
+run_single_stage() {
+    require_running_services
+    require_frozen_images
+    require_build_stamp
+    run_image=$(agent_image "$run_service")
+    container_uid=$(docker run --rm --network none --entrypoint id \
+        "$run_image" -u) || fail "cannot read the user of the $run_service agent image"
+    checkout_uid=$(stat -c '%u' "$repository_root/.git")
+    [ "$checkout_uid" = "$container_uid" ] || \
+        fail "the checkout is owned by uid $checkout_uid, but the $run_service agent runs as uid $container_uid, so Git in the container would refuse it"
+    commit=$(git -C "$repository_root" rev-parse --verify HEAD) || \
+        fail 'cannot read the checkout commit'
+    [ "$run_stage:$cluster_kind" != cd:device ] || require_no_device_namespaces
+    on_origin_main=no
+    ! git -C "$repository_root" merge-base --is-ancestor "$commit" \
+        refs/remotes/origin/main 2>/dev/null || on_origin_main=yes
+
+    evidence=$repository_root/artifacts/stage-runs/$(date -u +%Y%m%dT%H%M%SZ)-$$
+    mkdir -p -- "$evidence"
+    printf '%s\n' "$command_line" > "$evidence/command.txt"
+    printf '%s\non origin/main: %s\n' "$commit" "$on_origin_main" > "$evidence/commit.txt"
+    printf '%s\n' "$project_name" > "$evidence/project.txt"
+
+    run_container=$project_name-run-stage-$$
+    granted=none
+    [ "$run_stage" = cd ] || granted=service-repository
+    run_pid=
+    trap 'interrupt_stage_run 129' HUP
+    trap 'interrupt_stage_run 130' INT
+    trap 'interrupt_stage_run 143' TERM
+    # The service repository comes from the commit, as it does on Jenkins.
+    compose run --rm --no-deps -T --name "$run_container" \
+        --env HOME=/nonexistent \
+        --volume "$repository_root/.git:/run/sdi/checkout.git:ro" \
+        --volume "$evidence:/run/sdi/evidence" \
+        --entrypoint /bin/sh "$run_service" -c '
+set -eu
+commit=$1 granted=$5
+set -- execute-stage --repository /run/sdi/checkout.git \
+    --requested-ref refs/heads/main --resolved-commit "$commit" \
+    --run-request-path "$2" --descriptor-path "$3" --frozen-inputs "$4" \
+    --attempt-root /run/sdi/evidence/attempt
+if [ "$granted" = service-repository ]; then
+    mkdir /tmp/commit
+    git -C /run/sdi/checkout.git archive "$commit" service-repository |
+        tar -x -C /tmp/commit
+    [ -d /tmp/commit/service-repository ] || {
+        printf "run-stage: the commit has no service-repository\n" >&2
+        exit 2
+    }
+    set -- "$@" --service-repository /tmp/commit/service-repository
+fi
+exec sdi-integration "$@"
+' run-stage "$commit" "$run_request" \
+        "deployment/jenkins/adapters/$run_service-v1.yaml" "$frozen_inputs" \
+        "$granted" </dev/null >"$evidence/execute-stage.json" &
+    run_pid=$!
+    status=0
+    wait "$run_pid" || status=$?
+    trap - HUP INT TERM
+    if [ "$status" -ne 0 ]; then
+        printf 'stack: execute-stage exited %s; evidence in %s\n' "$status" "$evidence" >&2
+        exit "$status"
+    fi
+    python3 - "$evidence/attempt/accepted-attempt.json" <<'PY' || \
+        fail "cannot read the accepted attempt in $evidence/attempt"
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as attempt:
+    envelope = json.load(attempt)
+print(
+    "run-stage: execution", envelope["correlation"]["execution_id"],
+    envelope["execution_conclusion"], envelope.get("domain_outcome", "-"),
+)
+PY
+    [ "$run_stage" != cd ] || require_result_cluster_kind
+    printf 'run-stage: evidence in %s\n' "$evidence"
+}
+
+# The adapter picks its cluster from the mounted kubeconfig, so the result must
+# name the kind this stack's controller.env implies.
+require_result_cluster_kind() {
+    result=$evidence/attempt/outputs/deployment-result.json
+    if [ ! -f "$result" ]; then
+        printf '%s\n' 'run-stage: the CD attempt wrote no deployment result, so its cluster_kind is unchecked'
+        return
+    fi
+    result_kind=$(python3 - "$result" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as result:
+    print(json.load(result)["cluster_kind"])
+PY
+    ) || fail "cannot read cluster_kind from $result"
+    [ "$result_kind" = "$cluster_kind" ] || \
+        fail "the CD result's cluster_kind is $result_kind, but this is a $cluster_kind stack; evidence in $evidence"
+}
+
 # The engine cancels the sim build once its client container is gone, but
 # compose run leaves that container running when Ctrl-C ends it.
 warm_cv_engine() {
@@ -869,7 +1169,7 @@ case "$action" in
         fi
         refuse_active_runner_job
         compose rm --force --stop --volumes $k3s_services >/dev/null 2>&1 || \
-            fail 'cannot remove the previous K3s stand-in cluster'
+            fail 'cannot remove the previous K3s virtual cluster'
         compose up --no-build --detach --wait --wait-timeout 240
         ;;
     register-runner)
@@ -896,6 +1196,9 @@ case "$action" in
             fail "the $runner runner failed its network check; start the stack first"
         compose run --rm --no-deps -T "runner-$runner" register \
             "$(runner_repository_url "$runner")" "$runner_name" $runner_replace
+        ;;
+    run-stage)
+        run_single_stage
         ;;
     reconcile-agent)
         validate

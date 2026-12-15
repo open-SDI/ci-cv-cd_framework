@@ -382,7 +382,7 @@ def test_publishes_the_preferred_stubbed_proposal(tmp_path: Path) -> None:
         blueprint["profile_basis"],
         deployment["profile_basis"],
         evidence["profile_basis"],
-    } == {"placeholder"}
+    } == {"declared"}
     _validate_bundle(tmp_path)
     assert STUB_KEY not in _bundle_text(tmp_path) + completed.stdout
 
@@ -451,7 +451,7 @@ def test_a_result_within_a_bounded_context_says_so(tmp_path: Path) -> None:
     }
 
     completed = _dispatch_stub(
-        tmp_path, proposals_body([navigation_only]), max_context_bytes=4000
+        tmp_path, proposals_body([navigation_only]), max_context_bytes=5000
     )
 
     assert completed.returncode == 0, completed.stderr

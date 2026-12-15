@@ -61,7 +61,8 @@ fewest gaps. Add a proposal only when it changes a choice you are unsure of
 In each proposal, choose each service_id at most once, and only to cover a
 requirement or to provide an input or depends_on of another chosen service.
 For each chosen service give:
-- artifact_id: one of its artifact keys;
+- artifact_id: one of its artifact keys whose targets, when listed, include
+  the profile's target_id;
 - host: a profile host whose architecture is in the artifact's architectures
   (or noarch), whose baseline agrees with the artifact's host_requirement on
   fields both declare, and whose devices include every device the service

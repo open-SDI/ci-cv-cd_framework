@@ -100,6 +100,8 @@ class Artifact(ContractModel):
 
     architectures: Annotated[list[Architecture], Field(min_length=1)]
     host_requirement: Baseline | SkipJsonSchema[None] = None
+    # The robot targets it is built for; absent means it fits any target.
+    targets: Annotated[list[Slug], Field(min_length=1)] | SkipJsonSchema[None] = None
     route: Route
     # The recipe, relative to the service folder that is also its build context.
     dockerfile: RecipePath | SkipJsonSchema[None] = None
@@ -108,7 +110,9 @@ class Artifact(ContractModel):
     @classmethod
     def reject_explicit_unknowns(cls, data: object) -> object:
         """Require absent optional facts to be omitted rather than null."""
-        return reject_explicit_nulls(data, ("host_requirement", "dockerfile"))
+        return reject_explicit_nulls(
+            data, ("host_requirement", "targets", "dockerfile")
+        )
 
 
 class Frames(ContractModel):

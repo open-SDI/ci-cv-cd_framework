@@ -4,8 +4,15 @@ Fixture cases select by exact input digests, and their payloads name the
 digests of the inputs they were derived from, so one input change cascades
 through all four Stages. This development command recomputes every digest,
 size, and payload `source_inputs` entry from the working tree, in Stage order,
-through the same input encoding the runtime uses. Everything else in a case or
-payload stays hand-authored.
+through the same input encoding the runtime uses, and copies the target
+profile's provenance basis into each payload's `profile_basis`. Everything else
+in a case or payload stays hand-authored.
+
+It also pins the hand-written composition in a frozen inputs directory to the
+inputs a real run receives: the service repository and the committed
+composition config. A changed service invalidates those pins, so they are
+written right before the run that uses them and never freshness-checked. A
+directory that already holds its frozen Image-build result is refused.
 """
 
 from __future__ import annotations
@@ -20,18 +27,20 @@ from typing import TYPE_CHECKING, Any
 
 from ruamel.yaml import YAML
 
+from ._composition_config import DEFAULT_COMPOSITION_CONFIG
 from ._contracts import (
     MobilityRequirementsSpecification,
     RunRequest,
     TargetExecutionProfile,
 )
 from ._json_input import parse_json
+from ._service_descriptions import SERVICE_REPOSITORY_ROOT
 from ._stage_contracts import (
     FixtureCase,
     FixtureInputMatch,
     FixtureOutput,
 )
-from ._stage_registry import EXPECTED_STAGE_INPUT_SLOTS
+from ._stage_registry import EXPECTED_STAGE_INPUT_SLOTS, SLOT_BY_NAME
 from ._stage_runtime import (
     OUTPUT_MODELS,
     composition_settings_source,
@@ -80,6 +89,8 @@ CASE_RUN_REQUESTS: dict[str, str] = {
     },
 }
 STAGE_ORDER = tuple(EXPECTED_STAGE_INPUT_SLOTS)
+FROZEN_COMPOSITION = ("composition-blueprint.json", "deployment-schema.json")
+FROZEN_IMAGE_BUILD_RESULT = SLOT_BY_NAME["image_build_result"].file_name
 
 
 def encode_payload(payload: object) -> bytes:
@@ -107,8 +118,10 @@ def _digest(content: bytes) -> tuple[int, str]:
     return len(content), hashlib.sha256(content).hexdigest()
 
 
-def _run_inputs(repository: Path, run_request_path: str) -> dict[str, bytes]:
-    """Read and validate one run request and the files it references."""
+def _run_inputs(
+    repository: Path, run_request_path: str
+) -> tuple[dict[str, bytes], str]:
+    """Read and validate one run request, its files, and its profile's basis."""
     request_bytes = (repository / run_request_path).read_bytes()
     request = validate_contract(
         RunRequest, parse_yaml(request_bytes, run_request_path), run_request_path
@@ -121,14 +134,14 @@ def _run_inputs(repository: Path, run_request_path: str) -> dict[str, bytes]:
     )
     profile_path = request.combination.target_profile
     profile_bytes = (repository / profile_path).read_bytes()
-    validate_contract(
+    profile = validate_contract(
         TargetExecutionProfile, parse_yaml(profile_bytes, profile_path), profile_path
     )
     return {
         "run_request": request_bytes,
         "requirements_specification": requirements_bytes,
         "target_profile": profile_bytes,
-    }
+    }, profile.provenance.basis
 
 
 def _load_cases(cases_root: Path) -> list[tuple[str, FixtureCase]]:
@@ -169,7 +182,7 @@ def regenerate(repository: Path) -> dict[Path, bytes]:
             generator=None,
         ).content,
     }
-    run_inputs: dict[str, dict[str, bytes]] = {}
+    run_inputs: dict[str, tuple[dict[str, bytes], str]] = {}
     stage_outputs: dict[str, dict[str, bytes]] = {}
     generated: dict[Path, bytes] = {}
     for name, case in _load_cases(cases_root):
@@ -177,8 +190,9 @@ def regenerate(repository: Path) -> dict[Path, bytes]:
         run_request = CASE_RUN_REQUESTS[name]
         if run_request not in run_inputs:
             run_inputs[run_request] = _run_inputs(repository, run_request)
+        committed, profile_basis = run_inputs[run_request]
         outputs = stage_outputs.setdefault(run_request, {})
-        available = run_inputs[run_request] | supplied | outputs
+        available = committed | supplied | outputs
         match_inputs: list[FixtureInputMatch] = []
         for slot in EXPECTED_STAGE_INPUT_SLOTS[case.stage]:
             if slot not in available:
@@ -195,7 +209,9 @@ def regenerate(repository: Path) -> dict[Path, bytes]:
         case_outputs: list[FixtureOutput] = []
         for output in case.outputs:
             path = case_root / output.source_path
-            payload = _regenerated_payload(path, source_inputs, cases_root)
+            payload = _regenerated_payload(
+                path, source_inputs, profile_basis, cases_root
+            )
             if output.slot in outputs:
                 msg = f"{name}: another Fixture case already produces {output.slot}"
                 raise InputError(msg)
@@ -222,19 +238,61 @@ def regenerate(repository: Path) -> dict[Path, bytes]:
 
 
 def _regenerated_payload(
-    path: Path, source_inputs: list[dict[str, str]], cases_root: Path
+    path: Path,
+    source_inputs: list[dict[str, str]],
+    profile_basis: str,
+    cases_root: Path,
 ) -> bytes:
     source = str(path.relative_to(cases_root.parent))
     payload: dict[str, Any] = parse_json(
         path.read_bytes(), source, max_bytes=MAX_INPUT_BYTES
     )
     payload["source_inputs"] = source_inputs
+    if "profile_basis" in payload:
+        payload["profile_basis"] = profile_basis
     model = OUTPUT_MODELS.get(payload.get("schema_version", ""))
     if model is None:
         msg = f"{source}: Fixture payload uses an unsupported schema version"
         raise InputError(msg)
     validate_contract(model, payload, source)
     return encode_payload(payload)
+
+
+def pin_frozen_composition(
+    repository: Path, directory: Path, run_request_path: str
+) -> dict[Path, bytes]:
+    """Return a frozen composition re-pinned to the inputs a real run receives.
+
+    Once an Image-build result is frozen beside it, that result records the
+    composition's digests, so the composition is never re-pinned.
+    """
+    if (directory / FROZEN_IMAGE_BUILD_RESULT).exists():
+        msg = (
+            f"{directory} holds a frozen {FROZEN_IMAGE_BUILD_RESULT}; "
+            "its composition is never re-pinned"
+        )
+        raise InputError(msg)
+    committed, profile_basis = _run_inputs(repository, run_request_path)
+    available = committed | {
+        "service_repository": service_repository_source(
+            repository / SERVICE_REPOSITORY_ROOT
+        ).content,
+        "composition_settings": composition_settings_source(
+            (repository / DEFAULT_COMPOSITION_CONFIG).read_bytes(),
+            path=DEFAULT_COMPOSITION_CONFIG,
+            generator=None,
+        ).content,
+    }
+    source_inputs = [
+        {"sha256": _digest(available[slot])[1], "slot": slot}
+        for slot in EXPECTED_STAGE_INPUT_SLOTS["composition"]
+    ]
+    return {
+        directory / name: _regenerated_payload(
+            directory / name, source_inputs, profile_basis, directory
+        )
+        for name in FROZEN_COMPOSITION
+    }
 
 
 def _stale_files(repository: Path) -> dict[Path, bytes]:
@@ -270,6 +328,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
+    mode.add_argument(
+        "--pin-frozen",
+        type=Path,
+        metavar="DIR",
+        help="repository path of a frozen inputs directory whose hand-written "
+        "composition to re-pin",
+    )
+    parser.add_argument(
+        "--run-request",
+        help="repository path of the run request a --pin-frozen run uses",
+    )
     parser.add_argument(
         "--repository",
         type=Path,
@@ -277,8 +346,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="repository root holding the cases and their inputs",
     )
     arguments = parser.parse_args(argv)
+    if (arguments.pin_frozen is None) != (arguments.run_request is None):
+        parser.error("--pin-frozen and --run-request go together")
     try:
-        if arguments.write:
+        if arguments.pin_frozen is not None:
+            pinned = pin_frozen_composition(
+                arguments.repository,
+                arguments.repository / arguments.pin_frozen,
+                arguments.run_request,
+            )
+            for path, content in pinned.items():
+                path.write_bytes(content)
+        elif arguments.write:
             write_fixture_cases(arguments.repository)
         else:
             check_fixture_cases(arguments.repository)

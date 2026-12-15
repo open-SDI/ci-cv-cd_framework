@@ -304,7 +304,7 @@ services:
       - --disable=traefik,servicelb,metrics-server,local-storage
       - --tls-san=k3s-xycar
     environment:
-      K3S_TOKEN: sdi-stand-in
+      K3S_TOKEN: sdi-virtual
       K3S_KUBECONFIG_OUTPUT: /etc/sdi/k3s/kubeconfig.yaml
       K3S_KUBECONFIG_MODE: "644"
     tmpfs: [/run, /var/run]
@@ -324,7 +324,7 @@ services:
     command: [agent, --node-name=burger, --node-label=sdi/host=burger]
     environment:
       K3S_URL: https://k3s-xycar:6443
-      K3S_TOKEN: sdi-stand-in
+      K3S_TOKEN: sdi-virtual
     tmpfs: [/run, /var/run]
     ulimits:
       nproc: 65535
@@ -341,7 +341,7 @@ services:
     command: [agent, --node-name=waffle, --node-label=sdi/host=waffle]
     environment:
       K3S_URL: https://k3s-xycar:6443
-      K3S_TOKEN: sdi-stand-in
+      K3S_TOKEN: sdi-virtual
     tmpfs: [/run, /var/run]
     ulimits:
       nproc: 65535
@@ -358,7 +358,7 @@ services:
     command: [agent, --node-name=orin, --node-label=sdi/host=orin]
     environment:
       K3S_URL: https://k3s-xycar:6443
-      K3S_TOKEN: sdi-stand-in
+      K3S_TOKEN: sdi-virtual
     tmpfs: [/run, /var/run]
     ulimits:
       nproc: 65535

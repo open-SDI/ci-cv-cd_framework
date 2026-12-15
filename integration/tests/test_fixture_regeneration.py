@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sdi_pipeline_integration._yaml_input import parse_yaml
+
 REPOSITORY_ROOT = Path(__file__).parents[2]
 CASES = "integration/fixtures/cases"
 # The cases and every input they are derived from.
@@ -118,6 +120,23 @@ def test_write_carries_a_config_change_through_every_stage(tmp_path: Path) -> No
     )
 
 
+def test_write_carries_the_profile_basis_into_the_payloads(tmp_path: Path) -> None:
+    root = _copy_inputs(tmp_path)
+    profile = root / "profiles/s-04/waffle-jetson-arm64.yaml"
+    document = parse_yaml(profile.read_bytes(), str(profile))
+    document["provenance"] = {"basis": "placeholder", "note": "A regeneration test."}
+    profile.write_text(json.dumps(document), encoding="utf-8")
+
+    written = _regenerate("--write", "--repository", str(root))
+
+    assert written.returncode == 0, written.stderr
+    composition = root / CASES / "composition-s-04-tc-03-c-05"
+    assert {
+        json.loads((composition / name).read_text(encoding="utf-8"))["profile_basis"]
+        for name in ("composition-blueprint.json", "deployment-schema.json")
+    } == {"placeholder"}
+
+
 def test_write_leaves_fresh_cases_untouched(tmp_path: Path) -> None:
     root = _copy_inputs(tmp_path)
     before = {path: path.read_bytes() for path in (root / CASES).rglob("*.*")}
@@ -130,3 +149,74 @@ def test_write_leaves_fresh_cases_untouched(tmp_path: Path) -> None:
 
 def _case_names() -> list[str]:
     return [path.name for path in (REPOSITORY_ROOT / CASES).iterdir() if path.is_dir()]
+
+
+def test_pin_frozen_pins_the_composition_to_a_real_runs_inputs(
+    tmp_path: Path,
+) -> None:
+    frozen = tmp_path / "c-05"
+    shutil.copytree(REPOSITORY_ROOT / "runs/s-04/cd/c-05", frozen)
+    (frozen / "image-build-result.json").unlink()
+    for path in frozen.glob("*.json"):
+        document = json.loads(path.read_text())
+        for item in document["source_inputs"]:
+            item["sha256"] = "0" * 64
+        path.write_text(json.dumps(document))
+    case = parse_yaml(
+        (
+            REPOSITORY_ROOT / CASES / "composition-s-04-tc-03-c-05" / "case.yaml"
+        ).read_bytes(),
+        "case.yaml",
+    )
+    committed = {
+        item["slot"]: item["sha256"]
+        for item in case["match_inputs"]
+        if item["slot"]
+        in {"run_request", "requirements_specification", "target_profile"}
+    }
+
+    completed = _regenerate(
+        "--repository",
+        str(REPOSITORY_ROOT),
+        "--pin-frozen",
+        str(frozen),
+        "--run-request",
+        "runs/s-04/s-04-tc-03-c-05-fixture.yaml",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    blueprint = json.loads((frozen / "composition-blueprint.json").read_text())
+    schema = json.loads((frozen / "deployment-schema.json").read_text())
+    assert blueprint["source_inputs"] == schema["source_inputs"]
+    pinned = {item["slot"]: item["sha256"] for item in schema["source_inputs"]}
+    assert list(pinned) == [
+        "run_request",
+        "requirements_specification",
+        "target_profile",
+        "service_repository",
+        "composition_settings",
+    ]
+    assert {slot: pinned[slot] for slot in committed} == committed
+    assert "0" * 64 not in pinned.values()
+    assert [item["host"] for item in schema["placements"]] == ["waffle", "orin"]
+
+
+def test_pin_frozen_refuses_a_directory_with_a_frozen_image_build_result(
+    tmp_path: Path,
+) -> None:
+    frozen = tmp_path / "c-05"
+    shutil.copytree(REPOSITORY_ROOT / "runs/s-04/cd/c-05", frozen)
+    before = {path: path.read_bytes() for path in frozen.iterdir()}
+
+    completed = _regenerate(
+        "--repository",
+        str(REPOSITORY_ROOT),
+        "--pin-frozen",
+        str(frozen),
+        "--run-request",
+        "runs/s-04/s-04-tc-03-c-05-fixture.yaml",
+    )
+
+    assert completed.returncode == 2
+    assert "its composition is never re-pinned" in completed.stderr
+    assert {path: path.read_bytes() for path in frozen.iterdir()} == before

@@ -30,6 +30,20 @@ MANIFEST: dict[str, Any] = {
 }
 
 
+def node(host: str) -> dict[str, Any]:
+    return {
+        "host": host,
+        "machine_id": "0f3c5b9e8d7a4c2e9b1a6d5c4e3f2a10",
+        "os_image": "Ubuntu 22.04.5 LTS",
+        "kernel_version": "5.15.148-tegra",
+        "architecture": "arm64",
+        "kubelet_version": "v1.33.5+k3s1",
+    }
+
+
+NODES = [node(host) for host in sorted(set(HOSTS.values()))]
+
+
 def image(service_id: str, digest: str = ARM64_DIGEST) -> str:
     return f"registry:5000/sdi/{service_id}@{digest}"
 
@@ -68,6 +82,7 @@ def result(
     domain_outcome: str,
     placements: list[dict[str, Any]],
     manifest: dict[str, Any] | None = MANIFEST,
+    nodes: list[dict[str, Any]] = NODES,
 ) -> dict[str, Any]:
     return {
         "schema_version": "sdi.deployment-result/v1",
@@ -82,9 +97,9 @@ def result(
         "profile_id": "waffle-jetson-arm64",
         "source_inputs": [{"slot": slot, "sha256": "0" * 64} for slot in CD_SLOTS],
         "domain_outcome": domain_outcome,
-        "cluster_kind": "stand_in",
+        "cluster_kind": "virtual",
         "placements": placements,
-    } | ({} if manifest is None else {"manifest": manifest})
+    } | ({} if manifest is None else {"manifest": manifest, "nodes": nodes})
 
 
 SUCCEEDED = result("succeeded", [deployed(item) for item in HOSTS])
