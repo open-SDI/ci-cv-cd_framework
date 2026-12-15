@@ -373,6 +373,60 @@ def test_records_findings_and_their_gaps(  # noqa: PLR0913, PLR0917
     assert assessment["preferred"] == "proposal-1"
 
 
+BURGER_TARGET = ("  target_id: turtlebot3-waffle\n", "  target_id: turtlebot3-burger\n")
+
+
+@pytest.mark.parametrize(
+    ("artifact_id", "profile_edit", "placement"),
+    [
+        pytest.param("burger", ("", ""), "rejected", id="burger-on-waffle"),
+        pytest.param("burger", BURGER_TARGET, "resolved", id="burger-on-burger"),
+        pytest.param("any-target", ("", ""), "resolved", id="any-target-on-waffle"),
+        pytest.param(
+            "any-target", BURGER_TARGET, "resolved", id="any-target-on-burger"
+        ),
+    ],
+)
+def test_places_an_artifact_only_on_the_targets_it_lists(
+    tmp_path: Path, artifact_id: str, profile_edit: tuple[str, str], placement: str
+) -> None:
+    proposal = _variant(
+        add=(
+            {
+                "service_id": "fake-burger-artifact",
+                "artifact_id": artifact_id,
+                "host": "orin",
+            },
+        )
+    )
+
+    assessment = _assessment(tmp_path, [proposal], profile_edit)
+
+    [assessed] = assessment["proposals"]
+    [service] = [
+        service
+        for service in assessed["services"]
+        if service["service_id"] == "fake-burger-artifact"
+    ]
+    assert service["placement"] == placement
+    rejections = [
+        finding["message"]
+        for finding in assessed["findings"]
+        if finding["kind"] == "placement-rejected"
+        and finding["service_id"] == "fake-burger-artifact"
+    ]
+    assert rejections == (
+        [
+            (
+                "on orin: artifact targets turtlebot3-burger, not turtlebot3-waffle; "
+                "service removed"
+            )
+        ]
+        if placement == "rejected"
+        else []
+    )
+
+
 def test_records_each_chosen_route_and_flags_mutable_ones(tmp_path: Path) -> None:
     images = _variant(
         add=(

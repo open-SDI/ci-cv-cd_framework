@@ -12,15 +12,20 @@ deployment/jenkins/bin/stack --config /tmp/sdi-jenkins-verify/controller.env --p
   They place `nav2-localization` on `burger` and `nav2-navigation` on `orin`.
 - `image-build-result.json` is the unchanged output of one real Image-build
   run, with `evidence_basis` `implemented`. It names each image by digest.
-- The images carry the `waffle_pi.yaml` parameters from TurtleBot3, the same
-  as the C-05 images. The service repository has no burger parameters yet, so
-  the image digests equal C-05's. Only the placement host differs.
+- `nav2-navigation` uses the `jazzy-debs-burger` artifact, which runs Nav2 with
+  the TurtleBot3 Burger parameters (`burger.yaml`). Its digest differs from
+  C-05's.
+- `nav2-localization` uses the same `jazzy-debs` artifact as C-05, so its
+  digest equals C-05's. Its `waffle_pi.yaml` has the same AMCL and map-server
+  values as `burger.yaml`.
 
 ## Source
 
-- Commit: `1e83727e9a177f6a072e8d0adebb0d1ed108423d`.
-- Image-build execution ID: `ddef375a-2224-445b-9a88-2fc2874267e7`. The images
-  carry the tag `jazzy-debs-ddef375a-2224-445b-9a88-2fc2874267e7`.
+- Commit: `28db5f5efad9855cce9fb37bca31cf8770e2d0a6`.
+- Image-build execution ID: `7054599c-69ab-4b04-9ce2-189e78e69c0c`. The images
+  carry the tags `jazzy-debs-7054599c-69ab-4b04-9ce2-189e78e69c0c`
+  (`nav2-localization`) and
+  `jazzy-debs-burger-7054599c-69ab-4b04-9ce2-189e78e69c0c` (`nav2-navigation`).
 - Image archive: `~/sdi-frozen-images/s-04-cd-c-06/` on the host that ran the
   build, written by `deployment/jenkins/bin/frozen-images export`. Each host
   keeps its archive at that path.

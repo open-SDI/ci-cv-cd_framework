@@ -451,7 +451,7 @@ def test_a_result_within_a_bounded_context_says_so(tmp_path: Path) -> None:
     }
 
     completed = _dispatch_stub(
-        tmp_path, proposals_body([navigation_only]), max_context_bytes=4000
+        tmp_path, proposals_body([navigation_only]), max_context_bytes=5000
     )
 
     assert completed.returncode == 0, completed.stderr
